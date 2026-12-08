@@ -12,7 +12,8 @@ import {
   formatPrice,
   formatSignedUsd,
 } from '../shared/journal-math.js';
-import { renderCandlestickReplaySvg } from '../shared/candlestick-replay.js';
+import { computeReplayGeometry, getReplayBarCount, renderCandlestickReplaySvg, REPLAY_PAD } from '../shared/candlestick-replay.js';
+import { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } from '../shared/demo-data.js';
 import { renderDynamicIslandHtml } from './dynamic-island.js';
 import { renderAnalyticsStrip } from './svg-charts.js';
 import { renderPnlCalendar } from './pnl-calendar.js';
@@ -25,6 +26,17 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+// Crosshair overlay markup (re-created whenever the replay SVG is repainted).
+const CROSSHAIR_HTML = `
+  <div class="vjp-crosshair" hidden aria-hidden="true">
+    <div class="vjp-crosshair-v"></div>
+    <div class="vjp-crosshair-h"></div>
+    <div class="vjp-crosshair-ohlc"></div>
+    <div class="vjp-crosshair-x"></div>
+    <div class="vjp-crosshair-y"></div>
+  </div>
+`;
 
 function renderThemePopoverHtml(popoverId, activeThemeId, locale) {
   const activeId = normalizeThemeId(activeThemeId);
@@ -60,6 +72,7 @@ export function mountVestJournalApp({
   locale = DEFAULT_LOCALE,
   theme = DEFAULT_THEME,
   isDemo = false,
+  demoDismissed = false,
   nowMs = Date.now(),
   referenceDate = null,
   openOnMount = false,
@@ -67,6 +80,8 @@ export function mountVestJournalApp({
   onLocaleChange = async () => {},
   onThemeChange = async () => {},
   onTradeSelect = async () => ({ liveSynced: false }),
+  onClearDemo = async () => {},
+  onRestoreDemo = async () => {},
 } = {}) {
   const state = {
     trades: [...trades],
@@ -74,6 +89,7 @@ export function mountVestJournalApp({
     locale: locale === 'en' ? 'en' : 'zh-HK',
     theme: normalizeThemeId(theme),
     isDemo,
+    demoDismissed,
     nowMs,
     referenceDate,
     calYear: 2026,
@@ -82,6 +98,8 @@ export function mountVestJournalApp({
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
     saveToast: false,
+    chartViews: new Map(), // tradeId -> { start, count, yZoom, yPan }
+    toastText: '',
   };
 
   // Initialize calendar month to latest trade if available
@@ -110,7 +128,12 @@ export function mountVestJournalApp({
   dialog.setAttribute('aria-labelledby', 'vjp-dialog-title');
   dialog.setAttribute('closedby', 'any');
 
-  host.append(islandEl, islandPopoverHost, dialog);
+  const toastEl = document.createElement('div');
+  toastEl.className = 'vjp-toast';
+  toastEl.setAttribute('role', 'status');
+  toastEl.hidden = true;
+
+  host.append(islandEl, islandPopoverHost, dialog, toastEl);
   root.append(host);
 
   // Fallback light-dismiss for browsers without native dialog closedby="any"
@@ -149,12 +172,40 @@ export function mountVestJournalApp({
     islandPopoverHost.innerHTML = renderThemePopoverHtml('vjp-island-theme-popover', state.theme, state.locale);
   }
 
+  // ---- Candlestick replay viewport (TradingView-style pan / zoom) ----
+  function getChartView(trade) {
+    if (!trade) return null;
+    let v = state.chartViews.get(trade.id);
+    if (!v) {
+      const total = getReplayBarCount(trade);
+      v = { start: 0, count: total, yZoom: 1, yPan: 0 };
+      state.chartViews.set(trade.id, v);
+    }
+    return v;
+  }
+
+  function clampChartView(v, total) {
+    v.count = Math.max(Math.min(10, total), Math.min(total, Math.round(v.count)));
+    v.start = Math.max(0, Math.min(total - v.count, Math.round(v.start)));
+    v.yZoom = Math.max(0.25, Math.min(10, v.yZoom));
+    v.yPan = Math.max(-6, Math.min(6, v.yPan));
+    return v;
+  }
+
   function renderReplaySection(selectedTrade) {
     if (!selectedTrade) {
       return `
         <section class="vjp-replay-pane">
           <div class="vjp-pane-head"><div class="vjp-pane-title">${escapeHtml(t(state.locale, 'replayTitle'))}</div></div>
-          <div class="vjp-replay-empty">${escapeHtml(t(state.locale, 'replayHint'))}</div>
+          <div class="vjp-replay-empty">
+            <div class="vjp-empty-title">${escapeHtml(t(state.locale, 'emptyNoTrades'))}</div>
+            <p class="vjp-empty-hint">${escapeHtml(t(state.locale, 'emptyNoTradesHint'))}</p>
+            ${
+              state.demoDismissed
+                ? `<button type="button" class="vjp-btn-ghost" data-restore-demo>${escapeHtml(t(state.locale, 'restoreDemo'))}</button>`
+                : ''
+            }
+          </div>
         </section>
       `;
     }
@@ -164,6 +215,7 @@ export function mountVestJournalApp({
     const noteVal = saved.note ?? selectedTrade.note ?? '';
     const tagsVal = (saved.tags ?? selectedTrade.tags ?? []).join(', ');
     const liveSynced = state.liveSyncedTradeId === selectedTrade.id;
+    const view = getChartView(selectedTrade);
 
     return `
       <section class="vjp-replay-pane" aria-label="${escapeHtml(t(state.locale, 'replayTitle'))}">
@@ -185,8 +237,15 @@ export function mountVestJournalApp({
           <span><strong>${escapeHtml(t(state.locale, 'replayExit'))}:</strong> <em class="vjp-mono">${escapeHtml(formatPrice(selectedTrade.exitPrice))}</em> (${escapeHtml(formatHktDateTime(selectedTrade.exitTime))})</span>
           <span><strong>${escapeHtml(t(state.locale, 'replayHold'))}:</strong> <em class="vjp-mono">${escapeHtml(formatHoldDuration(selectedTrade.entryTime, selectedTrade.exitTime))}</em></span>
         </div>
-        <div class="vjp-replay-canvas">
-          ${renderCandlestickReplaySvg(selectedTrade, { width: 840, height: 340, locale: state.locale })}
+        <div class="vjp-replay-canvas" data-chart-id="${escapeHtml(selectedTrade.id)}">
+          <div class="vjp-chart-stage" tabindex="0" role="application" aria-label="${escapeHtml(t(state.locale, 'replayTitle'))}">
+            ${renderCandlestickReplaySvg(selectedTrade, { width: 840, height: 340, locale: state.locale, view })}
+            ${CROSSHAIR_HTML}
+          </div>
+          <div class="vjp-chart-hud">
+            <span class="vjp-chart-hint">${escapeHtml(t(state.locale, 'chartHint'))}</span>
+            <button type="button" class="vjp-btn-ghost vjp-chart-reset" data-chart-reset>${escapeHtml(t(state.locale, 'chartReset'))}</button>
+          </div>
         </div>
         <form class="vjp-note-editor" data-note-form="${escapeHtml(selectedTrade.id)}">
           <input type="text" class="vjp-note-input" name="note" value="${escapeHtml(noteVal)}" placeholder="${escapeHtml(t(state.locale, 'notePlaceholder'))}" aria-label="${escapeHtml(t(state.locale, 'colNotes'))}" />
@@ -216,9 +275,20 @@ export function mountVestJournalApp({
             </svg>
             <h1 id="vjp-dialog-title" class="vjp-title">${escapeHtml(t(state.locale, 'appTitle'))}</h1>
             <span class="vjp-badge is-ro">${escapeHtml(t(state.locale, 'readOnlyBadge'))}</span>
-            <span class="vjp-badge ${state.isDemo ? 'is-demo' : 'is-live'}">${escapeHtml(state.isDemo ? t(state.locale, 'demoBadge') : t(state.locale, 'liveBadge'))}</span>
+            ${
+              state.isDemo || state.trades.length
+                ? `<span class="vjp-badge ${state.isDemo ? 'is-demo' : 'is-live'}">${escapeHtml(
+                    state.isDemo ? t(state.locale, 'demoBadge') : t(state.locale, 'liveBadge')
+                  )}</span>`
+                : ''
+            }
           </div>
           <div class="vjp-toolbar-right">
+            ${
+              state.isDemo
+                ? `<button type="button" class="vjp-btn-ghost vjp-demo-clear" data-clear-demo title="${escapeHtml(t(state.locale, 'clearDemo'))}">${escapeHtml(t(state.locale, 'clearDemo'))}</button>`
+                : ''
+            }
             <button type="button" class="vjp-btn-ghost vjp-theme-trigger" popovertarget="vjp-dialog-theme-popover" title="${escapeHtml(t(state.locale, 'themeBtn'))}">
               <span class="vjp-swatch-dot ${activeTheme.glass ? 'is-glass' : ''}" style="--sw-bg:${activeTheme.swatchBg};--sw-ac:${activeTheme.swatchAccent};--sw-bd:${activeTheme.swatchBorder};" aria-hidden="true"></span>
               <span>${escapeHtml(activeThemeLabel)}</span>
@@ -271,6 +341,209 @@ export function mountVestJournalApp({
     if (dialog.open) renderDialog();
   }
 
+  // ---- Toast (capture feedback, demo clear) ----
+  let toastTimer = 0;
+  function showToast(msg) {
+    state.toastText = msg;
+    toastEl.textContent = msg;
+    toastEl.hidden = false;
+    toastEl.classList.add('is-visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove('is-visible');
+      setTimeout(() => {
+        if (!toastEl.classList.contains('is-visible')) toastEl.hidden = true;
+      }, 220);
+    }, 2600);
+  }
+
+  // ---- Chart viewport: TradingView-style wheel pan / zoom, drag, crosshair ----
+  function currentChartTrade() {
+    const canvas = dialog.querySelector('.vjp-replay-canvas');
+    if (!canvas) return null;
+    const id = canvas.dataset.chartId;
+    return state.trades.find((tr) => tr.id === id) || null;
+  }
+
+  function paintChart(trade) {
+    const stage = dialog.querySelector('.vjp-chart-stage');
+    if (!stage || !trade) return;
+    const view = getChartView(trade);
+    stage.innerHTML =
+      renderCandlestickReplaySvg(trade, { width: 840, height: 340, locale: state.locale, view }) + CROSSHAIR_HTML;
+  }
+
+  let chartRaf = 0;
+  function scheduleChartPaint() {
+    if (chartRaf) return;
+    chartRaf = requestAnimationFrame(() => {
+      chartRaf = 0;
+      const trade = currentChartTrade();
+      if (trade) paintChart(trade);
+    });
+  }
+
+  function svgPoint(stage, ev) {
+    const rect = stage.getBoundingClientRect();
+    return {
+      rect,
+      x: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 840,
+      y: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 340,
+    };
+  }
+
+  function updateCrosshair(trade, ev) {
+    const stage = dialog.querySelector('.vjp-chart-stage');
+    const ch = stage?.querySelector('.vjp-crosshair');
+    if (!stage || !ch || !trade) return;
+    const geo = computeReplayGeometry(trade, getChartView(trade), { width: 840, height: 340 });
+    const { rect, x, y } = svgPoint(stage, ev);
+    const inPlot =
+      x >= REPLAY_PAD.left && x <= 840 - REPLAY_PAD.right && y >= REPLAY_PAD.top && y <= 340 - REPLAY_PAD.bottom;
+    if (!inPlot) {
+      ch.hidden = true;
+      return;
+    }
+
+    const barIdx = Math.round(geo.start + ((x - REPLAY_PAD.left) / geo.plotW) * geo.count - 0.5);
+    const i = Math.max(0, Math.min(geo.total - 1, barIdx));
+    const c = geo.candles[i];
+    const px = (geo.xForIdx(i) / 840) * rect.width;
+    const py = (y / 340) * rect.height;
+    const price = geo.maxP - ((y - REPLAY_PAD.top) / geo.plotH) * (geo.maxP - geo.minP);
+
+    ch.hidden = false;
+    ch.querySelector('.vjp-crosshair-v').style.left = `${px}px`;
+    ch.querySelector('.vjp-crosshair-h').style.top = `${py}px`;
+    ch.querySelector('.vjp-crosshair-ohlc').textContent =
+      `O ${formatPrice(c.open)}  H ${formatPrice(c.high)}  L ${formatPrice(c.low)}  C ${formatPrice(c.close)}`;
+    ch.querySelector('.vjp-crosshair-ohlc').style.left = `${(geo.xForIdx(i) / 840) * rect.width}px`;
+    ch.querySelector('.vjp-crosshair-x').textContent = formatHktDateTime(c.time).slice(6);
+    ch.querySelector('.vjp-crosshair-x').style.left = `${px}px`;
+    ch.querySelector('.vjp-crosshair-y').textContent = formatPrice(price);
+    ch.querySelector('.vjp-crosshair-y').style.top = `${py}px`;
+  }
+
+  function resetChartView(trade) {
+    const total = getReplayBarCount(trade);
+    const v = getChartView(trade);
+    v.start = 0;
+    v.count = total;
+    v.yZoom = 1;
+    v.yPan = 0;
+    paintChart(trade);
+  }
+
+  dialog.addEventListener(
+    'wheel',
+    (e) => {
+      const stage = e.target.closest('.vjp-chart-stage');
+      if (!stage) return;
+      const trade = currentChartTrade();
+      if (!trade) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const v = getChartView(trade);
+      const total = getReplayBarCount(trade);
+      const { x } = svgPoint(stage, e);
+      const plotW = 840 - REPLAY_PAD.left - REPLAY_PAD.right;
+      const isZoom = e.ctrlKey || e.metaKey || e.altKey;
+
+      if (isZoom) {
+        // Pinch / Cmd-wheel / Alt-wheel: zoom the time axis around the cursor.
+        const ratio = Math.max(0, Math.min(1, (x - REPLAY_PAD.left) / plotW));
+        const anchorIdx = v.start + ratio * v.count;
+        const factor = Math.exp(e.deltaY * 0.0018);
+        const nextCount = Math.max(Math.min(10, total), Math.min(total, v.count * factor));
+        v.count = nextCount;
+        v.start = anchorIdx - ratio * nextCount;
+      } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        // Shift-wheel or two-finger horizontal: pan the time axis.
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        v.start += (delta / 100) * Math.max(1, v.count / 10);
+      } else {
+        // Plain wheel: pan the price axis (chart slides vertically).
+        v.yPan -= (e.deltaY / 340) * 0.22;
+      }
+
+      clampChartView(v, total);
+      scheduleChartPaint();
+    },
+    { passive: false }
+  );
+
+  let dragState = null;
+  dialog.addEventListener('pointerdown', (e) => {
+    const stage = e.target.closest('.vjp-chart-stage');
+    if (!stage || e.button !== 0) return;
+    const trade = currentChartTrade();
+    if (!trade) return;
+    const v = getChartView(trade);
+    dragState = { x: e.clientX, y: e.clientY, id: trade.id, start: v.start, yPan: v.yPan, count: v.count, yZoom: v.yZoom, moved: false };
+    stage.classList.add('is-dragging');
+    const ch = stage.querySelector('.vjp-crosshair');
+    if (ch) ch.hidden = true;
+    try {
+      stage.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  });
+
+  dialog.addEventListener('pointermove', (e) => {
+    const stage = e.target.closest('.vjp-chart-stage');
+    if (!stage) return;
+    const trade = currentChartTrade();
+    if (!trade) return;
+
+    if (dragState && dragState.id === trade.id) {
+      const rect = stage.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      const dxBars = ((e.clientX - dragState.x) / w) * dragState.count;
+      const dyFrac = (e.clientY - dragState.y) / h / dragState.yZoom;
+      if (Math.abs(e.clientX - dragState.x) > 2 || Math.abs(e.clientY - dragState.y) > 2) dragState.moved = true;
+      const v = getChartView(trade);
+      v.start = dragState.start - dxBars;
+      v.yPan = dragState.yPan + dyFrac;
+      clampChartView(v, getReplayBarCount(trade));
+      scheduleChartPaint();
+      return;
+    }
+
+    updateCrosshair(trade, e);
+  });
+
+  const endDrag = (e) => {
+    if (!dragState) return;
+    const stage = dialog.querySelector('.vjp-chart-stage');
+    if (stage) {
+      stage.classList.remove('is-dragging');
+      try {
+        if (e && e.pointerId !== undefined) stage.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    dragState = null;
+  };
+  dialog.addEventListener('pointerup', endDrag);
+  dialog.addEventListener('pointercancel', endDrag);
+  dialog.addEventListener('pointerleave', (e) => {
+    if (!dragState) {
+      const ch = dialog.querySelector('.vjp-crosshair');
+      if (ch) ch.hidden = true;
+    }
+  });
+
+  dialog.addEventListener('dblclick', (e) => {
+    const stage = e.target.closest('.vjp-chart-stage');
+    if (!stage) return;
+    const trade = currentChartTrade();
+    if (trade) resetChartView(trade);
+  });
+
   function openJournal() {
     renderDialog();
     if (!dialog.open) {
@@ -315,6 +588,38 @@ export function mountVestJournalApp({
   dialog.addEventListener('click', async (e) => {
     if (e.target.closest('[data-close-dialog]')) {
       closeJournal();
+      return;
+    }
+
+    if (e.target.closest('[data-clear-demo]')) {
+      state.isDemo = false;
+      state.demoDismissed = true;
+      state.trades = [];
+      state.selectedTradeId = null;
+      state.chartViews.clear();
+      state.referenceDate = null;
+      await onClearDemo();
+      renderAll();
+      showToast(t(state.locale, 'demoCleared'));
+      return;
+    }
+
+    if (e.target.closest('[data-restore-demo]')) {
+      state.isDemo = true;
+      state.demoDismissed = false;
+      state.trades = [...DEMO_TRADES];
+      state.selectedTradeId = DEMO_TRADES[0]?.id || null;
+      state.referenceDate = DEMO_REFERENCE_DATE;
+      state.nowMs = DEMO_REFERENCE_NOW_MS;
+      state.chartViews.clear();
+      await onRestoreDemo();
+      renderAll();
+      return;
+    }
+
+    if (e.target.closest('[data-chart-reset]')) {
+      const chartTrade = currentChartTrade();
+      if (chartTrade) resetChartView(chartTrade);
       return;
     }
 
@@ -465,8 +770,17 @@ export function mountVestJournalApp({
     setTrades(nextTrades, { isDemo: nextDemo = false } = {}) {
       state.trades = [...nextTrades];
       state.isDemo = nextDemo;
-      if (!state.selectedTradeId && state.trades[0]) state.selectedTradeId = state.trades[0].id;
+      if (!nextDemo) {
+        state.demoDismissed = false;
+        state.referenceDate = null;
+      }
+      if (!state.trades.some((tr) => tr.id === state.selectedTradeId)) {
+        state.selectedTradeId = state.trades[0]?.id || null;
+      }
       renderAll();
+    },
+    toast(n) {
+      showToast(t(state.locale, 'syncedToast').replace('{n}', String(n)));
     },
     setTheme(nextThemeId) {
       state.theme = normalizeThemeId(nextThemeId);

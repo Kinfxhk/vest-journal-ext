@@ -139,7 +139,73 @@
     }
   }
 
-  // Passively observe GET responses from Vest API gateway (strictly read-only)
+  // Passively observe GET responses from the Vest API (strictly read-only).
+  // The bridge is installed at document_start, before the SPA's own requests run.
+  // Endpoint names churn between Vest releases (v3/positions/opened, v3/executions,
+  // v3/transactions, v3/user-state…), so we accept EVERY JSON GET on the Vest
+  // property and let the row-shape check decide what is trade data.
+  const MAX_PAYLOAD_CHARS = 4_000_000;
+
+  function isCandidateUrl(rawUrl) {
+    try {
+      const u = new URL(rawUrl, location.origin);
+      if (u.protocol !== 'https:') return false;
+      // Stay inside the Vest property only — never observe third-party traffic.
+      return /(^|\.)vestmarkets\.com$/i.test(u.hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  function pickList(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    if (Array.isArray(payload)) return payload;
+    const direct = ['positions', 'fills', 'trades', 'orders', 'history', 'items', 'results', 'records', 'activities', 'data', 'rows', 'list'];
+    for (const k of direct) {
+      const v = payload[k];
+      if (Array.isArray(v) && v.length) return v;
+      if (v && typeof v === 'object') {
+        const nested = pickList(v);
+        if (nested && nested.length) return nested;
+      }
+    }
+    // Unknown wrapper: take the biggest array of objects we can find.
+    let best = null;
+    for (const v of Object.values(payload)) {
+      if (Array.isArray(v) && v.length && (v[0] === null || typeof v[0] === 'object')) {
+        if (!best || v.length > best.length) best = v;
+      }
+    }
+    return best;
+  }
+
+  const PRICE_KEYS = ['entryPrice', 'entry_price', 'openPrice', 'open_price', 'avgEntryPrice', 'avg_entry_price', 'exitPrice', 'exit_price', 'closePrice', 'close_price', 'avgExitPrice', 'avg_exit_price', 'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'pnl'];
+
+  function looksLikeTradeRows(list) {
+    let hits = 0;
+    for (let i = 0; i < Math.min(list.length, 20); i += 1) {
+      const row = list[i];
+      if (!row || typeof row !== 'object') continue;
+      const flat = row;
+      const keys = new Set(Object.keys(flat));
+      if (row.position && typeof row.position === 'object') Object.keys(row.position).forEach((k) => keys.add(k));
+      if (row.order && typeof row.order === 'object') Object.keys(row.order).forEach((k) => keys.add(k));
+      if (PRICE_KEYS.some((k) => keys.has(k))) hits += 1;
+    }
+    return hits > 0;
+  }
+
+  function emitPayload(rawUrl, payload) {
+    try {
+      const list = pickList(payload);
+      if (!list || !list.length) return;
+      if (!looksLikeTradeRows(list)) return;
+      emitToContent('vest-readonly-data', { url: String(rawUrl).slice(0, 300), payload, rows: list.length });
+    } catch {
+      // never break Vest
+    }
+  }
+
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = async function vjpObservedFetch(input, init) {
@@ -147,25 +213,56 @@
       try {
         const rawUrl = typeof input === 'string' ? input : input?.url || '';
         const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
-        if (method === 'GET' && res.ok && rawUrl) {
-          const parsed = new URL(rawUrl, location.origin);
-          if (
-            parsed.protocol === 'https:' &&
-            parsed.hostname === 'api-gateway.hz.vestmarkets.com' &&
-            (parsed.pathname.includes('/positions') ||
-              parsed.pathname.includes('/fills') ||
-              parsed.pathname.includes('/history'))
-          ) {
-            const clone = res.clone();
-            clone.json().then((payload) => {
-              emitToContent('vest-readonly-data', { url: parsed.pathname, payload });
-            }).catch(() => {});
-          }
+        if (method === 'GET' && res && res.ok && rawUrl && isCandidateUrl(rawUrl)) {
+          const clone = res.clone();
+          clone.json().then((payload) => emitPayload(rawUrl, payload)).catch(() => {});
         }
       } catch {
         // never interfere with Vest fetch
       }
       return res;
+    };
+  }
+
+  // Vest also uses XHR in places (polling, websocket fallback) — observe it too.
+  const XHR = window.XMLHttpRequest;
+  if (XHR && XHR.prototype) {
+    const origOpen = XHR.prototype.open;
+    const origSend = XHR.prototype.send;
+    XHR.prototype.open = function vjpXhrOpen(method, url) {
+      try {
+        this.__vjpUrl = url;
+        this.__vjpMethod = String(method || 'GET').toUpperCase();
+      } catch {
+        // ignore
+      }
+      return origOpen.apply(this, arguments);
+    };
+    XHR.prototype.send = function vjpXhrSend() {
+      try {
+        if (this.__vjpMethod === 'GET' && isCandidateUrl(this.__vjpUrl)) {
+          this.addEventListener('load', () => {
+            try {
+              if (this.status < 200 || this.status >= 300) return;
+              const ct = String(this.getResponseHeader('content-type') || '');
+              let payload = null;
+              if (this.responseType === 'json' && this.response) {
+                payload = this.response;
+              } else if (typeof this.responseText === 'string' && this.responseText.length < 4_000_000) {
+                if (ct ? /json/i.test(ct) : /^\s*[[{]/.test(this.responseText)) {
+                  payload = JSON.parse(this.responseText);
+                }
+              }
+              if (payload) emitPayload(this.__vjpUrl, payload);
+            } catch {
+              // ignore
+            }
+          });
+        }
+      } catch {
+        // ignore
+      }
+      return origSend.apply(this, arguments);
     };
   }
 

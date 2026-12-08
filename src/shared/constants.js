@@ -11,6 +11,7 @@ export const STORAGE_KEYS = Object.freeze({
   theme: 'vjp_theme',
   notes: 'vjp_trade_notes', // { [tradeId]: { note: string, tags: string[], updatedAt: number } }
   cachedTrades: 'vjp_cached_trades',
+  demoDismissed: 'vjp_demo_dismissed',
   islandCollapsed: 'vjp_island_collapsed',
 });
 

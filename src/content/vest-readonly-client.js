@@ -84,48 +84,176 @@ export function requestLiveChartHighlight(trade) {
   });
 }
 
-/** Normalize Vest v3 closed positions / fills payload into Vest Journal Pro trade records. */
+const numOrNull = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/[,\s_$]/g, ''));
+  return Number.isFinite(n) ? n : null;
+};
+
+const firstNum = (obj, keys) => {
+  if (!obj || typeof obj !== 'object') return null;
+  for (const k of keys) {
+    const n = numOrNull(obj[k]);
+    if (n !== null) return n;
+  }
+  return null;
+};
+
+const firstStr = (obj, keys) => {
+  if (!obj || typeof obj !== 'object') return null;
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  }
+  return null;
+};
+
+/** Accept epoch ms, epoch seconds, microseconds or ISO strings — always return epoch ms. */
+const toEpochMs = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'string' && /[-:T]/.test(v) && !/^\d+$/.test(v)) {
+    const parsed = Date.parse(v);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const n = numOrNull(v);
+  if (n === null || n <= 0) return null;
+  if (n < 1e11) return Math.round(n * 1000); // epoch seconds
+  if (n > 1e15) return Math.round(n / 1000); // epoch microseconds
+  return Math.round(n);
+};
+
+/** First key that parses as a timestamp (accepts ISO strings, seconds, ms, µs). */
+const firstTime = (obj, keys) => {
+  if (!obj || typeof obj !== 'object') return null;
+  for (const k of keys) {
+    const t = toEpochMs(obj[k]);
+    if (t !== null) return t;
+  }
+  return null;
+};
+
+/** Flatten the common `{ order: {...}, position: {...}, ...row }` shapes into one view. */
+function mergeRow(item) {
+  const nested = [item.order, item.fill, item.trade, item.position, item.contract, item.instrument, item.market].filter(
+    (o) => o && typeof o === 'object' && !Array.isArray(o)
+  );
+  return Object.assign({}, ...nested, item);
+}
+
+function readSymbol(row) {
+  const candidates = [row.symbol, row.instrument, row.contract, row.market, row.pair, row.ticker, row.asset, row.baseAsset];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+    if (c && typeof c === 'object') {
+      const inner = c.symbol || c.ticker || c.name || c.code;
+      if (typeof inner === 'string' && inner.trim()) return inner.trim();
+    }
+  }
+  return 'UNKNOWN';
+}
+
+function pickArray(payload) {
+  if (!payload || typeof payload !== 'object') return [];
+  if (Array.isArray(payload)) return payload;
+  const direct = ['positions', 'fills', 'trades', 'orders', 'history', 'items', 'results', 'records', 'activities', 'rows', 'data', 'list'];
+  for (const k of direct) {
+    const v = payload[k];
+    if (Array.isArray(v) && v.length) return v;
+    if (v && typeof v === 'object') {
+      const nested = pickArray(v);
+      if (nested.length) return nested;
+    }
+  }
+  let best = [];
+  for (const v of Object.values(payload)) {
+    if (Array.isArray(v) && v.length > best.length && v[0] && typeof v[0] === 'object') best = v;
+  }
+  return best;
+}
+
+/** Normalize Vest closed positions / fills / history payload into Vest Journal Pro trade records. */
 export function normalizeVestPayload(payload) {
-  const rawArr = Array.isArray(payload)
-    ? payload
-    : Array.isArray(payload?.positions)
-      ? payload.positions
-      : Array.isArray(payload?.items)
-        ? payload.items
-        : Array.isArray(payload?.results)
-          ? payload.results
-          : [];
-  const arr = rawArr.slice(0, 500);
-
+  const arr = pickArray(payload).slice(0, 1000);
   const out = [];
-  for (const item of arr) {
-    if (!item || typeof item !== 'object') continue;
-    const entryPrice = Number(item.entryPrice ?? item.avgEntryPrice ?? item.openPrice);
-    const exitPrice = Number(item.exitPrice ?? item.closePrice ?? item.avgExitPrice);
-    const entryTime = Number(item.entryTime ?? item.openTime ?? item.createdAt);
-    const exitTime = Number(item.exitTime ?? item.closeTime ?? item.closedAt ?? item.updatedAt);
-    const size = Math.abs(Number(item.size ?? item.qty ?? item.amount ?? 0));
-    const netPnl = Number(item.realizedPnl ?? item.pnl ?? item.netPnl);
-    if (!Number.isFinite(entryPrice) || !Number.isFinite(exitPrice) || !Number.isFinite(exitTime)) continue;
+  const seen = new Set();
 
-    const sideRaw = String(item.side ?? (item.isLong ? 'LONG' : 'SHORT')).toUpperCase();
-    const side = sideRaw.includes('SHORT') || sideRaw === 'SELL' ? 'SHORT' : 'LONG';
+  for (const raw of arr) {
+    if (!raw || typeof raw !== 'object') continue;
+    const row = mergeRow(raw);
+
+    const entryTime =
+      firstTime(row, ['entryTime', 'entry_time', 'openTime', 'open_time', 'openedAt', 'opened_at', 'openDate', 'open_date']) ??
+      firstTime(row, ['openDate', 'openedAt', 'createdAt', 'created_at']);
+    const exitTime =
+      firstTime(row, [
+        'exitTime', 'exit_time', 'closeTime', 'close_time', 'closedAt', 'closed_at', 'closeDate', 'close_date',
+        'fillTime', 'fill_time', 'executedAt', 'executed_at', 'updatedAt', 'updated_at',
+      ]) ?? firstTime(row, ['closeDate', 'closedAt', 'createdAt', 'created_at']);
+
+    const entryPrice = firstNum(row, [
+      'entryPrice', 'entry_price', 'avgEntryPrice', 'avg_entry_price', 'openPrice', 'open_price',
+      'entryPx', 'entry_px', 'avgOpenPrice', 'avg_open_price',
+    ]);
+    let exitPrice = firstNum(row, [
+      'exitPrice', 'exit_price', 'avgExitPrice', 'avg_exit_price', 'closePrice', 'close_price',
+      'exitPx', 'exit_px', 'fillPrice', 'fill_price',
+    ]);
+    // A pure fill record carries one price only — treat it as the exit (and entry if flat).
+    if (exitPrice === null) exitPrice = firstNum(row, ['price', 'execPrice', 'exec_price']);
+
+    if (entryPrice === null || exitPrice === null) continue;
+    const closedAt = exitTime ?? entryTime;
+    if (!closedAt) continue;
+
+    const sizeRaw = firstNum(row, [
+      'size', 'qty', 'quantity', 'amount', 'volume', 'contracts', 'filledQty', 'filled_qty', 'executedQty', 'executed_qty',
+    ]);
+    const sideRaw = firstStr(row, ['side', 'positionSide', 'position_side', 'direction', 'orderSide', 'order_side']);
+    let side;
+    if (sideRaw) {
+      const s = sideRaw.toUpperCase();
+      side = /SHORT|SELL|ASK/.test(s) ? 'SHORT' : 'LONG';
+    } else if (sizeRaw !== null && sizeRaw < 0) {
+      side = 'SHORT';
+    } else if (row.isLong === false || row.long === false) {
+      side = 'SHORT';
+    } else {
+      side = 'LONG';
+    }
+
+    const netPnl =
+      firstNum(row, [
+        'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
+        'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
+      ]) ?? 0;
+
+    const startMs = Math.min(entryTime ?? closedAt, closedAt);
+    const id =
+      firstStr(row, [
+        'id', 'tradeId', 'trade_id', 'positionId', 'position_id', 'orderId', 'order_id', 'fillId', 'fill_id', 'uuid',
+      ]) || `${readSymbol(row)}-${closedAt}`;
+    const key = `${id}|${closedAt}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     out.push({
-      id: String(item.id || item.positionId || `${item.symbol}-${exitTime}`).slice(0, 64),
-      symbol: String(item.symbol || 'BTC-PERP').slice(0, 24),
+      id: String(id).slice(0, 64),
+      symbol: readSymbol(row).slice(0, 24),
       side,
-      entryTime: Number.isFinite(entryTime) ? entryTime : exitTime - 1800_000,
-      exitTime,
+      entryTime: startMs,
+      exitTime: closedAt,
       entryPrice,
       exitPrice,
-      size: size || 1,
-      netPnl: Number.isFinite(netPnl) ? netPnl : 0,
+      size: Math.abs(sizeRaw ?? 0) || 1,
+      netPnl,
       tags: [],
       note: '',
-      dateStr: toHktDateStr(exitTime),
+      dateStr: toHktDateStr(closedAt),
     });
   }
+
+  out.sort((a, b) => b.exitTime - a.exitTime);
   return out;
 }
 
@@ -136,17 +264,35 @@ export async function loadLocalJournalState() {
       STORAGE_KEYS.theme,
       STORAGE_KEYS.notes,
       STORAGE_KEYS.cachedTrades,
+      STORAGE_KEYS.demoDismissed,
     ]);
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
       theme: normalizeThemeId(res[STORAGE_KEYS.theme] || DEFAULT_THEME),
       notesMap: res[STORAGE_KEYS.notes] || {},
+      demoDismissed: Boolean(res[STORAGE_KEYS.demoDismissed]),
       cachedTrades: Array.isArray(res[STORAGE_KEYS.cachedTrades])
         ? normalizeVestPayload(res[STORAGE_KEYS.cachedTrades])
         : [],
     };
   } catch {
-    return { locale: DEFAULT_LOCALE, theme: DEFAULT_THEME, notesMap: {}, cachedTrades: [] };
+    return { locale: DEFAULT_LOCALE, theme: DEFAULT_THEME, notesMap: {}, cachedTrades: [], demoDismissed: false };
+  }
+}
+
+export async function saveLocalCachedTrades(trades) {
+  try {
+    await chrome.storage.local.set({ [STORAGE_KEYS.cachedTrades]: Array.isArray(trades) ? trades.slice(0, 1000) : [] });
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveLocalDemoDismissed(flag) {
+  try {
+    await chrome.storage.local.set({ [STORAGE_KEYS.demoDismissed]: Boolean(flag) });
+  } catch {
+    // ignore
   }
 }
 

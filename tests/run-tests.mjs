@@ -23,7 +23,7 @@ import {
   formatSignedUsd,
 } from '../src/shared/journal-math.js';
 import { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } from '../src/shared/demo-data.js';
-import { renderCandlestickReplaySvg } from '../src/shared/candlestick-replay.js';
+import { computeReplayGeometry, renderCandlestickReplaySvg } from '../src/shared/candlestick-replay.js';
 import { renderAnalyticsStrip, renderDonutRing } from '../src/ui/svg-charts.js';
 import { renderPnlCalendar } from '../src/ui/pnl-calendar.js';
 import { renderTradeTableShell } from '../src/ui/trade-table.js';
@@ -150,6 +150,77 @@ test('vest-readonly-client: normalizes Vest v3 payload safely', () => {
   assert.equal(norm.length, 1);
   assert.equal(norm[0].symbol, 'ETH-PERP');
   assert.equal(norm[0].netPnl, 240);
+});
+
+test('vest-readonly-client: parses live Positions-History rows (snake_case, ISO dates, epoch seconds)', () => {
+  const norm = normalizeVestPayload({
+    positions: [
+      {
+        id: 'pos-1',
+        symbol: 'BTC-PERP',
+        side: 'buy',
+        open_price: '97420.5',
+        close_price: '98380',
+        pnl: '959.5',
+        size: '0.45',
+        opened_at: '2026-12-08T02:15:00Z',
+        closed_at: '2026-12-08T05:40:00Z',
+        close_reason: 'user_requested',
+      },
+      {
+        id: 'pos-2',
+        symbol: 'ETH-PERP',
+        side: 'sell',
+        open_price: 3685,
+        close_price: 3762.5,
+        pnl: -310,
+        size: 4,
+        opened_at: 1_796_700_000,
+        closed_at: 1_796_707_200,
+      },
+    ],
+  });
+  assert.equal(norm.length, 2);
+  const btc = norm.find((r) => r.symbol === 'BTC-PERP');
+  const eth = norm.find((r) => r.symbol === 'ETH-PERP');
+  assert.equal(btc.side, 'LONG');
+  assert.equal(btc.entryPrice, 97420.5);
+  assert.equal(btc.exitPrice, 98380);
+  assert.equal(btc.netPnl, 959.5);
+  assert.ok(btc.exitTime > 1e12, 'ISO timestamps become epoch ms');
+  assert.equal(eth.side, 'SHORT');
+  assert.ok(eth.exitTime > 1e12, 'epoch seconds are upgraded to ms');
+  assert.ok(norm[0].exitTime >= norm[1].exitTime, 'sorted newest first');
+});
+
+test('vest-readonly-client: skips partial fill rows instead of inventing trades', () => {
+  const norm = normalizeVestPayload({
+    items: [
+      { id: 'ex1', symbol: 'NVDA-PERP', side: 'sell', price: 145.65, qty: '180', executed_at: '2026-12-08T09:30:00Z', realized_pnl: '-153' },
+    ],
+  });
+  assert.equal(norm.length, 0, 'a single fill has no entry price, so it must not become a fake round-trip');
+});
+
+test('candlestick-replay: view zoom / pan changes the visible window and price scale', () => {
+  const trade = DEMO_TRADES[0];
+  const full = computeReplayGeometry(trade, null);
+  assert.equal(full.start, 0);
+  assert.equal(full.count, full.total);
+
+  const zoomed = computeReplayGeometry(trade, { start: 4, count: 18 });
+  assert.equal(zoomed.count, 18);
+  assert.equal(zoomed.start, 4);
+
+  const pannedUp = computeReplayGeometry(trade, { start: 4, count: 18, yPan: 0.4 });
+  assert.ok(pannedUp.maxP > zoomed.maxP, 'positive yPan shifts the price window up');
+  const zoomedIn = computeReplayGeometry(trade, { start: 4, count: 18, yZoom: 0.5 });
+  assert.ok(zoomedIn.maxP - zoomedIn.minP < zoomed.maxP - zoomed.minP, 'yZoom < 1 tightens the price range');
+
+  const svg = renderCandlestickReplaySvg(trade, { view: { start: 4, count: 18 } });
+  const bodies = (svg.match(/<rect /g) || []).length;
+  const svgFull = renderCandlestickReplaySvg(trade, {});
+  assert.ok((svgFull.match(/<rect /g) || []).length > bodies, 'zoomed view draws fewer candle bodies');
 });
 
 test('compliance: manifest & page bridge are 100% read-only with minimal permissions', () => {

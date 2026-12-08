@@ -1085,16 +1085,183 @@ dialog.vjp-dialog::backdrop {
 .vjp-replay-canvas {
   flex: 1 1 auto;
   min-block-size: 330px;
-  padding: 10px 14px 8px;
+  padding: 10px 14px 6px;
   background: var(--vjp-bg);
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 5px;
+  justify-content: center;
+}
+
+.vjp-chart-stage {
+  position: relative;
+  inline-size: 100%;
+  aspect-ratio: 840 / 340;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: var(--vjp-r-sm);
+  overflow: hidden;
+}
+
+.vjp-chart-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.vjp-chart-stage:focus-visible {
+  outline: 1px solid var(--vjp-accent);
+  outline-offset: 2px;
 }
 
 .vjp-replay-svg {
   display: block;
   inline-size: 100%;
-  block-size: auto;
+  block-size: 100%;
+}
+
+.vjp-chart-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--vjp-muted);
+  opacity: 0.85;
+}
+
+.vjp-chart-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vjp-chart-reset {
+  block-size: 20px;
+  padding: 0 8px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* TradingView-style crosshair */
+.vjp-crosshair {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vjp-crosshair[hidden] {
+  display: none;
+}
+
+.vjp-crosshair-v,
+.vjp-crosshair-h {
+  position: absolute;
+  background: var(--vjp-crosshair, rgba(148, 163, 184, 0.45));
+}
+
+.vjp-crosshair-v {
+  top: 11.18%;
+  bottom: 10%;
+  width: 1px;
+}
+
+.vjp-crosshair-h {
+  left: 3.81%;
+  right: 10.48%;
+  height: 1px;
+}
+
+.vjp-crosshair-ohlc {
+  position: absolute;
+  top: 2px;
+  transform: translateX(6px);
+  padding: 2px 6px;
+  border: 1px solid var(--vjp-border, #223047);
+  border-radius: 3px;
+  background: var(--vjp-pill-bg, #10141c);
+  color: var(--vjp-text-strong, #e2e8f0);
+  font: 600 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.vjp-crosshair-x {
+  position: absolute;
+  bottom: 2px;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border: 1px solid var(--vjp-border, #223047);
+  border-radius: 3px;
+  background: var(--vjp-pill-bg, #10141c);
+  color: var(--vjp-text-strong, #e2e8f0);
+  font: 600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.vjp-crosshair-y {
+  position: absolute;
+  right: 2px;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border: 1px solid var(--vjp-border, #223047);
+  border-radius: 3px;
+  background: var(--vjp-pill-bg, #10141c);
+  color: var(--vjp-text-strong, #e2e8f0);
+  font: 600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Empty / no-live-data state */
+.vjp-replay-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 24px 18px;
+}
+
+.vjp-empty-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vjp-text-strong);
+}
+
+.vjp-empty-hint {
+  margin: 0;
+  max-inline-size: 46ch;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--vjp-muted);
+}
+
+/* Transient toast (capture feedback) */
+.vjp-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 30px;
+  z-index: 2147483100;
+  transform: translate(-50%, 10px);
+  padding: 7px 14px;
+  border: 1px solid var(--vjp-border-strong, #2a3346);
+  border-radius: 999px;
+  background: var(--vjp-panel, #0f141e);
+  color: var(--vjp-text-strong, #e2e8f0);
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+}
+
+.vjp-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.vjp-demo-clear {
+  border-color: rgba(245, 158, 11, 0.4) !important;
+  color: var(--vjp-warn, #f59e0b) !important;
 }
 
 .vjp-note-editor {

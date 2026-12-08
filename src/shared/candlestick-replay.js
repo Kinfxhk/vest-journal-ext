@@ -1,13 +1,19 @@
 // Pure SVG Candlestick Trade Replay renderer.
-// Renders zoomed-in candlesticks around [entryTime - buffer, exitTime + buffer] with:
+// Renders candlesticks around [entryTime - buffer, exitTime + buffer] with:
 // - Vivid Entry Badge & vertical dashed marker
 // - Vivid Exit Badge & vertical dashed marker
 // - Bold connecting line directly from (entryTime, entryPrice) to (exitTime, exitPrice)
 // - Translucent PnL zone shading + Red Folder vertical event marker if applicable.
+//
+// The chart is view-driven (TradingView-style pan / zoom): callers pass
+// `view = { start, count, yZoom, yPan }` and re-render on interaction.
 
 import { generateTradeCandles } from './demo-data.js';
 import { formatHktDateTime, formatPrice, formatSignedUsd, toHktDateStr } from './journal-math.js';
 import { getRedFoldersForDate, parseHktEpochMs } from './market-calendar.js';
+
+/** Plot geometry, shared with the interaction controller (pixel <-> bar mapping). */
+export const REPLAY_PAD = Object.freeze({ top: 38, right: 88, bottom: 34, left: 32 });
 
 function escapeXml(s) {
   return String(s)
@@ -17,29 +23,82 @@ function escapeXml(s) {
     .replace(/"/g, '&quot;');
 }
 
-/** Build an SVG string for the selected trade's Candlestick Replay chart. */
-export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, locale = 'zh-HK' } = {}) {
-  if (!trade) return '';
+const clampNum = (v, min, max) => Math.max(min, Math.min(max, v));
 
+/** Number of candles a trade replay is built from (used to bound zoom). */
+export function getReplayBarCount(trade) {
+  if (!trade) return 0;
+  return generateTradeCandles(trade).candles.length;
+}
+
+/**
+ * Resolve the visible window + price scale for a replay view.
+ * Shared by the SVG renderer and the interaction controller (crosshair, hit-testing).
+ */
+export function computeReplayGeometry(trade, view = null, { width = 840, height = 340 } = {}) {
   const { candles, entryBarIndex, exitBarIndex } = generateTradeCandles(trade);
-  const pad = { top: 38, right: 88, bottom: 34, left: 32 };
+  const total = candles.length;
+  const pad = REPLAY_PAD;
   const plotW = Math.max(200, width - pad.left - pad.right);
   const plotH = Math.max(160, height - pad.top - pad.bottom);
 
+  const count = clampNum(Math.round(view?.count ?? total), Math.min(10, total), total);
+  const start = clampNum(Math.round(view?.start ?? total - count), 0, total - count);
+  const end = start + count;
+  const yZoom = clampNum(view?.yZoom ?? 1, 0.2, 12);
+  const yPan = view?.yPan ?? 0;
+  const isVisible = (i) => i >= start && i < end;
+
   let minP = Infinity;
   let maxP = -Infinity;
-  for (const c of candles) {
+  for (let i = start; i < end; i += 1) {
+    const c = candles[i];
     if (c.low < minP) minP = c.low;
     if (c.high > maxP) maxP = c.high;
   }
-  minP = Math.min(minP, trade.entryPrice, trade.exitPrice);
-  maxP = Math.max(maxP, trade.entryPrice, trade.exitPrice);
-  const span = Math.max(1e-6, maxP - minP);
-  minP -= span * 0.2;
-  maxP += span * 0.22;
+  if (isVisible(entryBarIndex)) {
+    minP = Math.min(minP, trade.entryPrice);
+    maxP = Math.max(maxP, trade.entryPrice);
+  }
+  if (isVisible(exitBarIndex)) {
+    minP = Math.min(minP, trade.exitPrice);
+    maxP = Math.max(maxP, trade.exitPrice);
+  }
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP) || maxP <= minP) {
+    minP = Number(trade.entryPrice) * 0.999;
+    maxP = Number(trade.entryPrice) * 1.001;
+  }
 
-  const xForIdx = (i) => pad.left + ((i + 0.5) / candles.length) * plotW;
+  const rawSpan = Math.max(1e-6, maxP - minP);
+  minP -= rawSpan * 0.12;
+  maxP += rawSpan * 0.14;
+
+  const padSpan = maxP - minP;
+  const mid = (minP + maxP) / 2 + padSpan * yPan;
+  const half = (padSpan / 2) * yZoom;
+  minP = mid - half;
+  maxP = mid + half;
+
+  const xForIdx = (i) => pad.left + ((i - start + 0.5) / count) * plotW;
   const yForPrice = (p) => pad.top + ((maxP - p) / (maxP - minP)) * plotH;
+
+  return {
+    candles, entryBarIndex, exitBarIndex, total, start, count, end,
+    minP, maxP, plotW, plotH, pad, width, height, xForIdx, yForPrice, isVisible,
+  };
+}
+
+/**
+ * Build an SVG string for the selected trade's Candlestick Replay chart.
+ * view.start / view.count are bar indices into the generated candle series;
+ * view.yZoom scales the price range, view.yPan shifts it as a fraction of span.
+ */
+export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, locale = 'zh-HK', view = null } = {}) {
+  if (!trade) return '';
+
+  const geo = computeReplayGeometry(trade, view, { width, height });
+  const { candles, entryBarIndex, exitBarIndex, total, start, count, end, minP, maxP, plotW, plotH, pad, isVisible } = geo;
+  const { xForIdx, yForPrice } = geo;
 
   const isWin = Number(trade.netPnl) >= 0;
   const lineColor = isWin ? 'var(--vjp-pos, #10b981)' : 'var(--vjp-neg, #ef4444)';
@@ -63,22 +122,25 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
     );
   }
 
-  // Entry & Exit coordinates
   const ex = xForIdx(entryBarIndex);
   const ey = yForPrice(trade.entryPrice);
   const xx = xForIdx(exitBarIndex);
   const xy = yForPrice(trade.exitPrice);
 
-  // Translucent PnL Zone Shading between Entry and Exit
-  const zoneTop = Math.min(ey, xy);
-  const zoneH = Math.max(4, Math.abs(xy - ey));
-  parts.push(
-    `<rect x="${ex.toFixed(1)}" y="${zoneTop.toFixed(1)}" width="${Math.max(4, xx - ex).toFixed(1)}" height="${zoneH.toFixed(1)}" fill="${zoneFill}" />`
-  );
+  // Translucent PnL Zone Shading between Entry and Exit (clipped to the viewport)
+  if (end > entryBarIndex && start <= exitBarIndex) {
+    const zx1 = clampNum(ex, pad.left, width - pad.right);
+    const zx2 = clampNum(xx, pad.left, width - pad.right);
+    const zoneTop = Math.min(ey, xy);
+    const zoneH = Math.max(4, Math.abs(xy - ey));
+    parts.push(
+      `<rect x="${Math.min(zx1, zx2).toFixed(1)}" y="${zoneTop.toFixed(1)}" width="${Math.max(2, Math.abs(zx2 - zx1)).toFixed(1)}" height="${zoneH.toFixed(1)}" fill="${zoneFill}" />`
+    );
+  }
 
-  // Check if a Red Folder event falls within the candle window
-  const minTime = candles[0].time;
-  const maxTime = candles[candles.length - 1].time;
+  // Red Folder events inside the visible candle window
+  const minTime = candles[start].time;
+  const maxTime = candles[end - 1].time;
   const tradeDate = toHktDateStr(trade.entryTime);
   const rfEvents = getRedFoldersForDate(tradeDate).filter((ev) => {
     const ms = ev.startMs ?? parseHktEpochMs(ev.date, ev.time);
@@ -87,7 +149,8 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
 
   for (const ev of rfEvents) {
     const ratio = (ev.startMs - minTime) / Math.max(1, maxTime - minTime);
-    const rx = (pad.left + ratio * plotW).toFixed(1);
+    const rxNum = pad.left + ratio * plotW;
+    const rx = clampNum(rxNum, pad.left + 34, width - pad.right - 34).toFixed(1);
     parts.push(`<line x1="${rx}" y1="${pad.top - 6}" x2="${rx}" y2="${pad.top + plotH}" stroke="var(--vjp-neg, #ef4444)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85" />`);
     const rfLabel = `${ev.short} ${ev.time}`;
     parts.push(
@@ -96,9 +159,9 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
     );
   }
 
-  // Candlesticks
-  const candleW = Math.max(3.5, Math.min(11, (plotW / candles.length) * 0.62));
-  for (let i = 0; i < candles.length; i += 1) {
+  // Candlesticks (visible window only)
+  const candleW = clampNum((plotW / count) * 0.62, 1.6, 14);
+  for (let i = start; i < end; i += 1) {
     const c = candles[i];
     const cx = xForIdx(i);
     const bull = c.close >= c.open;
@@ -108,7 +171,7 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
     const yOpen = yForPrice(c.open);
     const yClose = yForPrice(c.close);
     const bodyTop = Math.min(yOpen, yClose);
-    const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
+    const bodyH = Math.max(1.2, Math.abs(yClose - yOpen));
     const opacity = i < entryBarIndex || i > exitBarIndex ? '0.58' : '0.95';
 
     parts.push(
@@ -118,23 +181,45 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   }
 
   // Vertical dashed markers for Entry and Exit
-  parts.push(
-    `<line x1="${ex.toFixed(1)}" y1="${pad.top}" x2="${ex.toFixed(1)}" y2="${pad.top + plotH}" stroke="${entryColor}" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.8" />`,
-    `<line x1="${xx.toFixed(1)}" y1="${pad.top}" x2="${xx.toFixed(1)}" y2="${pad.top + plotH}" stroke="${exitColor}" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.8" />`
-  );
+  if (isVisible(entryBarIndex)) {
+    parts.push(
+      `<line x1="${ex.toFixed(1)}" y1="${pad.top}" x2="${ex.toFixed(1)}" y2="${pad.top + plotH}" stroke="${entryColor}" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.8" />`
+    );
+  }
+  if (isVisible(exitBarIndex)) {
+    parts.push(
+      `<line x1="${xx.toFixed(1)}" y1="${pad.top}" x2="${xx.toFixed(1)}" y2="${pad.top + plotH}" stroke="${exitColor}" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.8" />`
+    );
+  }
 
   // Horizontal dashed price guides
-  parts.push(
-    `<line x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${width - pad.right}" y2="${ey.toFixed(1)}" stroke="${entryColor}" stroke-width="1" stroke-dasharray="2 3" opacity="0.45" />`,
-    `<line x1="${xx.toFixed(1)}" y1="${xy.toFixed(1)}" x2="${width - pad.right}" y2="${xy.toFixed(1)}" stroke="${exitColor}" stroke-width="1" stroke-dasharray="2 3" opacity="0.45" />`
-  );
+  if (isVisible(entryBarIndex)) {
+    parts.push(
+      `<line x1="${Math.max(pad.left, ex).toFixed(1)}" y1="${ey.toFixed(1)}" x2="${width - pad.right}" y2="${ey.toFixed(1)}" stroke="${entryColor}" stroke-width="1" stroke-dasharray="2 3" opacity="0.45" />`
+    );
+  }
+  if (isVisible(exitBarIndex)) {
+    parts.push(
+      `<line x1="${Math.max(pad.left, xx).toFixed(1)}" y1="${xy.toFixed(1)}" x2="${width - pad.right}" y2="${xy.toFixed(1)}" stroke="${exitColor}" stroke-width="1" stroke-dasharray="2 3" opacity="0.45" />`
+    );
+  }
 
   // BOLD CONNECTING LINE from (entryTime, entryPrice) to (exitTime, exitPrice)
-  parts.push(
-    `<line x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${xx.toFixed(1)}" y2="${xy.toFixed(1)}" stroke="${lineColor}" stroke-width="3" stroke-linecap="round" />`,
-    `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="5" fill="var(--vjp-chart-node-fill, #0b0e14)" stroke="${entryColor}" stroke-width="2.5" />`,
-    `<circle cx="${xx.toFixed(1)}" cy="${xy.toFixed(1)}" r="5" fill="var(--vjp-chart-node-fill, #0b0e14)" stroke="${exitColor}" stroke-width="2.5" />`
-  );
+  if (end > entryBarIndex && start <= exitBarIndex) {
+    parts.push(
+      `<line x1="${clampNum(ex, pad.left, width - pad.right).toFixed(1)}" y1="${ey.toFixed(1)}" x2="${clampNum(xx, pad.left, width - pad.right).toFixed(1)}" y2="${xy.toFixed(1)}" stroke="${lineColor}" stroke-width="3" stroke-linecap="round" />`
+    );
+  }
+  if (isVisible(entryBarIndex)) {
+    parts.push(
+      `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="5" fill="var(--vjp-chart-node-fill, #0b0e14)" stroke="${entryColor}" stroke-width="2.5" />`
+    );
+  }
+  if (isVisible(exitBarIndex)) {
+    parts.push(
+      `<circle cx="${xx.toFixed(1)}" cy="${xy.toFixed(1)}" r="5" fill="var(--vjp-chart-node-fill, #0b0e14)" stroke="${exitColor}" stroke-width="2.5" />`
+    );
+  }
 
   // Entry & Exit callout badges
   const entryTag = locale === 'en' ? 'ENTRY' : '入場';
@@ -145,21 +230,25 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   const entryPillW = Math.max(96, entryLabel.length * 6.5 + 16);
   const exitPillW = Math.max(128, exitLabel.length * 6.5 + 16);
 
-  const entryPillX = Math.max(pad.left, Math.min(width - pad.right - entryPillW, ex - entryPillW / 2));
-  const entryPillY = ey > pad.top + 34 ? ey - 30 : ey + 12;
-
-  const exitPillX = Math.max(pad.left, Math.min(width - pad.right - exitPillW, xx - exitPillW / 2));
-  const exitPillY = xy > pad.top + 34 ? xy - 30 : xy + 12;
-
-  parts.push(
-    `<rect x="${entryPillX.toFixed(1)}" y="${entryPillY.toFixed(1)}" width="${entryPillW}" height="19" rx="3" fill="var(--vjp-pill-bg, #10141c)" stroke="${entryColor}" stroke-width="1" />`,
-    `<text x="${(entryPillX + entryPillW / 2).toFixed(1)}" y="${(entryPillY + 13).toFixed(1)}" text-anchor="middle" fill="var(--vjp-text-strong, #e2e8f0)" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(entryLabel)}</text>`,
-    `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${isWin ? 'var(--vjp-exit-win-bg, #0d221b)' : 'var(--vjp-exit-loss-bg, #251215)'}" stroke="${exitColor}" stroke-width="1" />`,
-    `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="${isWin ? 'var(--vjp-exit-win-text, #f1f5f9)' : 'var(--vjp-exit-loss-text, #f1f5f9)'}" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
-  );
+  if (isVisible(entryBarIndex)) {
+    const entryPillX = clampNum(ex - entryPillW / 2, pad.left, width - pad.right - entryPillW);
+    const entryPillY = ey > pad.top + 34 ? ey - 30 : ey + 12;
+    parts.push(
+      `<rect x="${entryPillX.toFixed(1)}" y="${entryPillY.toFixed(1)}" width="${entryPillW}" height="19" rx="3" fill="var(--vjp-pill-bg, #10141c)" stroke="${entryColor}" stroke-width="1" />`,
+      `<text x="${(entryPillX + entryPillW / 2).toFixed(1)}" y="${(entryPillY + 13).toFixed(1)}" text-anchor="middle" fill="var(--vjp-text-strong, #e2e8f0)" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(entryLabel)}</text>`
+    );
+  }
+  if (isVisible(exitBarIndex)) {
+    const exitPillX = clampNum(xx - exitPillW / 2, pad.left, width - pad.right - exitPillW);
+    const exitPillY = xy > pad.top + 34 ? xy - 30 : xy + 12;
+    parts.push(
+      `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${isWin ? 'var(--vjp-exit-win-bg, #0d221b)' : 'var(--vjp-exit-loss-bg, #251215)'}" stroke="${exitColor}" stroke-width="1" />`,
+      `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="${isWin ? 'var(--vjp-exit-win-text, #f1f5f9)' : 'var(--vjp-exit-loss-text, #f1f5f9)'}" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
+    );
+  }
 
   // Bottom time axis labels
-  const timeIdxs = [0, entryBarIndex, exitBarIndex, candles.length - 1];
+  const timeIdxs = [start, entryBarIndex, exitBarIndex, end - 1].filter(isVisible);
   const seenX = [];
   for (const idx of timeIdxs) {
     const tx = xForIdx(idx);
