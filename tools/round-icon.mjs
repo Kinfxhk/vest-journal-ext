@@ -4,12 +4,20 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { inflateSync, deflateSync } from 'node:zlib';
 
-const [, , inPath, outPath, radiusArg] = process.argv;
+const [, , inPath, outPath, radiusArg, bgArg] = process.argv;
 if (!inPath || !outPath) {
-  console.error('usage: node tools/round-icon.mjs <in.png> <out.png> [radiusRatio]');
+  console.error('usage: node tools/round-icon.mjs <in.png> <out.png> [radiusRatio] [bgHex]');
   process.exit(1);
 }
 const radiusRatio = radiusArg ? Number(radiusArg) : 0.223;
+// When a background colour is supplied the output stays opaque (store icon specs),
+// with the corners painted in that colour instead of transparent.
+const bg = bgArg
+  ? (() => {
+      const h = bgArg.replace('#', '');
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    })()
+  : null;
 
 const crcTable = new Uint32Array(256).map((_, n) => {
   let c = n;
@@ -114,6 +122,15 @@ for (let y = 0; y < height; y += 1) {
     const cov = hits / 4;
     const si = y * stride + x * channels;
     const di = y * (width * 4 + 1) + 1 + x * 4;
+    if (bg) {
+      // Opaque composite: blend the tile pixel over the background colour.
+      const a = (channels === 4 ? px[si + 3] : 255) / 255;
+      out[di] = Math.round(px[si] * a + bg[0] * (1 - a));
+      out[di + 1] = Math.round(px[si + 1] * a + bg[1] * (1 - a));
+      out[di + 2] = Math.round(px[si + 2] * a + bg[2] * (1 - a));
+      out[di + 3] = 255;
+      continue;
+    }
     out[di] = px[si];
     out[di + 1] = px[si + 1];
     out[di + 2] = px[si + 2];
