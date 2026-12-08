@@ -42,24 +42,24 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   const yForPrice = (p) => pad.top + ((maxP - p) / (maxP - minP)) * plotH;
 
   const isWin = Number(trade.netPnl) >= 0;
-  const lineColor = isWin ? '#10b981' : '#f43f5e';
-  const zoneFill = isWin ? 'rgba(16, 185, 129, 0.10)' : 'rgba(244, 63, 94, 0.10)';
-  const entryColor = '#38bdf8';
-  const exitColor = isWin ? '#f59e0b' : '#fb7185';
+  const lineColor = isWin ? '#10b981' : '#ef4444';
+  const zoneFill = isWin ? 'rgba(16, 185, 129, 0.08)' : 'rgba(239, 68, 68, 0.08)';
+  const entryColor = '#3b82f6';
+  const exitColor = isWin ? '#10b981' : '#ef4444';
 
   const parts = [];
   parts.push(
     `<svg class="vjp-replay-svg" viewBox="0 0 ${width} ${height}" width="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeXml(trade.symbol)} ${escapeXml(trade.side)} replay">`
   );
 
-  // Grid lines + right price axis labels
+  // Grid lines + right price axis labels (matching CandleDrill #151a24 grid)
   const gridRows = 5;
   for (let r = 0; r <= gridRows; r += 1) {
     const p = minP + ((maxP - minP) * r) / gridRows;
     const y = yForPrice(p).toFixed(1);
-    parts.push(`<line x1="${pad.left}" y1="${y}" x2="${width - pad.right}" y2="${y}" stroke="#1b2230" stroke-width="1" />`);
+    parts.push(`<line x1="${pad.left}" y1="${y}" x2="${width - pad.right}" y2="${y}" stroke="#151a24" stroke-width="1" />`);
     parts.push(
-      `<text x="${width - pad.right + 10}" y="${Number(y) + 3.5}" fill="#64748b" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${escapeXml(formatPrice(p))}</text>`
+      `<text x="${width - pad.right + 10}" y="${Number(y) + 3.5}" fill="#7c879b" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${escapeXml(formatPrice(p))}</text>`
     );
   }
 
@@ -102,7 +102,7 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
     const c = candles[i];
     const cx = xForIdx(i);
     const bull = c.close >= c.open;
-    const fill = bull ? '#10b981' : '#f43f5e';
+    const fill = bull ? '#10b981' : '#ef4444';
     const yHigh = yForPrice(c.high);
     const yLow = yForPrice(c.low);
     const yOpen = yForPrice(c.open);
@@ -152,10 +152,10 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   const exitPillY = xy > pad.top + 34 ? xy - 30 : xy + 12;
 
   parts.push(
-    `<rect x="${entryPillX.toFixed(1)}" y="${entryPillY.toFixed(1)}" width="${entryPillW}" height="20" rx="4" fill="#0d1b2a" stroke="${entryColor}" stroke-width="1" />`,
-    `<text x="${(entryPillX + entryPillW / 2).toFixed(1)}" y="${(entryPillY + 13.5).toFixed(1)}" text-anchor="middle" fill="#e0f2fe" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(entryLabel)}</text>`,
-    `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="20" rx="4" fill="${isWin ? '#0d261d' : '#2a1017'}" stroke="${exitColor}" stroke-width="1" />`,
-    `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13.5).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
+    `<rect x="${entryPillX.toFixed(1)}" y="${entryPillY.toFixed(1)}" width="${entryPillW}" height="19" rx="3" fill="#10141c" stroke="${entryColor}" stroke-width="1" />`,
+    `<text x="${(entryPillX + entryPillW / 2).toFixed(1)}" y="${(entryPillY + 13).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(entryLabel)}</text>`,
+    `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${isWin ? '#0d221b' : '#251215'}" stroke="${exitColor}" stroke-width="1" />`,
+    `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
   );
 
   // Bottom time axis labels

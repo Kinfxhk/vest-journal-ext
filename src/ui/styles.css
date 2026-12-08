@@ -1,21 +1,27 @@
-/* Vest Journal Pro — Dark-First Institutional Terminal Stylesheet
-   Palette: #0b0e14 canvas / #10141c surface / #161c28 elevated / #1f2937 1px hairlines
-   Typography: system-ui + ui-monospace tabular-nums */
+/* Vest Journal Pro — Institutional Terminal Design System
+   Aligned with PerpDrill / CandleDrill:
+   #0b0e14 canvas · #10141c panel · #161b26 panel-2 · #1e2533 1px hairlines
+   #3b82f6 accent · #10b981 up · #ef4444 down · tabular-nums · zero card soup */
 
 .vjp-root {
   --vjp-bg: #0b0e14;
-  --vjp-surface: #10141c;
-  --vjp-elev: #151b26;
-  --vjp-border: #1f2937;
-  --vjp-border-strong: #2d3a4f;
+  --vjp-panel: #10141c;
+  --vjp-panel-2: #161b26;
+  --vjp-panel-3: #1c2230;
+  --vjp-border: #1e2533;
+  --vjp-border-strong: #2a3346;
+  --vjp-grid: #151a24;
   --vjp-text: #e2e8f0;
-  --vjp-muted: #8b9bb4;
-  --vjp-dim: #64748b;
+  --vjp-text-strong: #f1f5f9;
+  --vjp-muted: #7c879b;
+  --vjp-dim: #566175;
+  --vjp-accent: #3b82f6;
   --vjp-pos: #10b981;
-  --vjp-neg: #f43f5e;
-  --vjp-cyan: #38bdf8;
-  --vjp-amber: #f59e0b;
-  --vjp-purple: #a78bfa;
+  --vjp-neg: #ef4444;
+  --vjp-warn: #f59e0b;
+  --vjp-r: 4px;
+  --vjp-r-sm: 3px;
+  color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans HK", sans-serif;
   color: var(--vjp-text);
 }
@@ -42,28 +48,28 @@
 .is-pos { color: var(--vjp-pos); }
 .is-neg { color: var(--vjp-neg); }
 
-/* ---- Dynamic Island Floating Pill ---- */
+/* ---- Dynamic Island Floating Pill (Terminal Bar Aesthetic) ---- */
 .vjp-island {
   position: fixed;
-  top: 10px;
+  top: 8px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 2147483000;
-  background: rgba(11, 14, 20, 0.94);
-  backdrop-filter: blur(12px);
+  background: rgba(16, 20, 28, 0.96);
+  backdrop-filter: blur(10px);
   border: 1px solid var(--vjp-border-strong);
-  border-radius: 999px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
-  padding: 5px 8px 5px 14px;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  padding: 4px 6px 4px 10px;
   color: var(--vjp-text);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
 }
 
 .vjp-island-inner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   white-space: nowrap;
 }
 
@@ -75,19 +81,21 @@
 
 .vjp-island-name {
   font-weight: 700;
-  letter-spacing: 0.04em;
-  font-size: 12px;
-  color: #f8fafc;
+  letter-spacing: 0.05em;
+  font-size: 11.5px;
+  color: var(--vjp-text-strong);
 }
 
 .vjp-island-ro {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
-  color: var(--vjp-cyan);
-  background: rgba(56, 189, 248, 0.1);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  padding: 2px 6px;
-  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vjp-muted);
+  background: var(--vjp-bg);
+  border: 1px solid var(--vjp-border);
+  padding: 2px 5px;
+  border-radius: var(--vjp-r-sm);
 }
 
 .vjp-island-sep {
@@ -103,7 +111,9 @@
 }
 
 .vjp-island-k {
-  font-size: 11px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--vjp-muted);
 }
 
@@ -111,30 +121,34 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  font-size: 12px;
+  font-size: 11.5px;
+  color: var(--vjp-text-strong);
 }
 
-.vjp-island-v.is-rf { color: var(--vjp-amber); }
-.vjp-island-metric.is-rf-alert .vjp-island-v.is-rf { color: #f87171; }
+.vjp-island-v.is-pos { color: var(--vjp-pos); }
+.vjp-island-v.is-neg { color: var(--vjp-neg); }
+.vjp-island-v.is-rf { color: var(--vjp-warn); }
+.vjp-island-metric.is-rf-alert .vjp-island-v.is-rf { color: var(--vjp-neg); }
 
 .vjp-island-expand {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: #162231;
-  color: #e0f2fe;
-  border: 1px solid #2b4560;
-  border-radius: 999px;
-  padding: 5px 11px;
-  font-size: 11.5px;
+  height: 24px;
+  background: var(--vjp-panel-2);
+  color: var(--vjp-text-strong);
+  border: 1px solid var(--vjp-border-strong);
+  border-radius: var(--vjp-r);
+  padding: 0 9px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background 110ms ease, border-color 110ms ease;
 }
 
 .vjp-island-expand:hover {
-  background: #1d2f44;
-  border-color: var(--vjp-cyan);
+  background: var(--vjp-panel-3);
+  border-color: var(--vjp-accent);
 }
 
 /* ---- Native Modal <dialog> ---- */
@@ -142,12 +156,12 @@ dialog.vjp-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid var(--vjp-border-strong);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--vjp-bg);
   color: var(--vjp-text);
-  width: min(1320px, 95vw);
-  max-height: 90vh;
-  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.78);
+  width: min(1360px, 96vw);
+  max-height: 92vh;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
   overflow: hidden;
 }
 
@@ -161,8 +175,8 @@ dialog.vjp-dialog:modal {
 }
 
 dialog.vjp-dialog::backdrop {
-  background: rgba(4, 6, 10, 0.74);
-  backdrop-filter: blur(3px);
+  background: rgba(5, 7, 11, 0.78);
+  backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -170,17 +184,18 @@ dialog.vjp-dialog::backdrop {
 .vjp-shell {
   display: flex;
   flex-direction: column;
-  max-height: 90vh;
+  max-height: 92vh;
   overflow: hidden;
 }
 
-/* ---- Single Unified Top Toolbar ---- */
+/* ---- Single Unified Top Terminal Bar (42px) ---- */
 .vjp-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
-  background: var(--vjp-surface);
+  min-height: 42px;
+  padding: 0 12px;
+  background: var(--vjp-panel);
   border-bottom: 1px solid var(--vjp-border);
   flex-shrink: 0;
 }
@@ -194,28 +209,31 @@ dialog.vjp-dialog::backdrop {
 
 .vjp-title {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #f8fafc;
+  color: var(--vjp-text-strong);
 }
 
 .vjp-badge {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid var(--vjp-border-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: var(--vjp-r-sm);
+  border: 1px solid var(--vjp-border);
+  background: var(--vjp-bg);
+  color: var(--vjp-muted);
 }
 
 .vjp-badge.is-ro {
-  color: var(--vjp-cyan);
-  background: rgba(56, 189, 248, 0.08);
-  border-color: rgba(56, 189, 248, 0.25);
+  color: var(--vjp-text);
+  border-color: var(--vjp-border-strong);
 }
 
 .vjp-badge.is-demo {
-  color: var(--vjp-amber);
+  color: var(--vjp-warn);
   background: rgba(245, 158, 11, 0.08);
   border-color: rgba(245, 158, 11, 0.28);
 }
@@ -227,64 +245,69 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-btn-ghost {
-  background: var(--vjp-elev);
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--vjp-panel-2);
   color: var(--vjp-text);
   border: 1px solid var(--vjp-border);
-  border-radius: 4px;
-  padding: 4px 9px;
-  font-size: 11.5px;
+  border-radius: var(--vjp-r);
+  padding: 0 9px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .vjp-btn-ghost:hover {
   border-color: var(--vjp-border-strong);
-  background: #1c2433;
+  background: var(--vjp-panel-3);
 }
 
 .vjp-btn-close {
   background: transparent;
   color: var(--vjp-muted);
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--vjp-r);
   width: 26px;
   height: 26px;
-  font-size: 18px;
+  font-size: 17px;
   line-height: 1;
   cursor: pointer;
 }
 
 .vjp-btn-close:hover {
-  color: #f8fafc;
-  background: var(--vjp-elev);
+  color: var(--vjp-text-strong);
+  background: var(--vjp-panel-2);
 }
 
 /* ---- About Popover ---- */
 .vjp-popover {
-  background: var(--vjp-surface);
+  background: var(--vjp-panel);
   color: var(--vjp-text);
   border: 1px solid var(--vjp-border-strong);
   border-radius: 6px;
   padding: 14px 16px;
   max-width: 340px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
 }
 
 .vjp-popover-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
+  color: var(--vjp-text-strong);
   margin-bottom: 6px;
 }
 
 .vjp-popover-desc {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--vjp-muted);
   margin: 0 0 8px;
   line-height: 1.45;
 }
 
 .vjp-popover-meta {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--vjp-dim);
   margin-bottom: 10px;
 }
@@ -292,7 +315,7 @@ dialog.vjp-dialog::backdrop {
 .vjp-popover-partner {
   border-top: 1px solid var(--vjp-border);
   padding-top: 10px;
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .vjp-popover-k {
@@ -307,7 +330,7 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-popover-link {
-  color: var(--vjp-cyan);
+  color: var(--vjp-accent);
   text-decoration: none;
   font-weight: 600;
 }
@@ -326,20 +349,20 @@ dialog.vjp-dialog::backdrop {
   flex-direction: column;
 }
 
-/* ---- Analytics Strip (Circular SVG Rings) ---- */
+/* ---- Analytics KPI Strip (Calm Institutional Rings) ---- */
 .vjp-analytics-strip {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(170px, 1fr)) minmax(230px, 1.35fr);
+  grid-template-columns: repeat(4, minmax(165px, 1fr)) minmax(230px, 1.35fr);
   border-bottom: 1px solid var(--vjp-border);
-  background: var(--vjp-surface);
+  background: var(--vjp-panel);
 }
 
 .vjp-ring-cell {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 11px;
+  padding: 9px 14px;
   border-right: 1px solid var(--vjp-border);
 }
 
@@ -348,25 +371,28 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-ring-label {
-  font-size: 11.5px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--vjp-muted);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .vjp-ring-sub {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
   font-size: 11.5px;
-  color: var(--vjp-text);
+  font-weight: 600;
+  color: var(--vjp-text-strong);
   margin-top: 3px;
 }
 
 .vjp-summary-cell {
-  padding: 10px 14px;
+  padding: 8px 14px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .vjp-summary-head {
@@ -378,7 +404,7 @@ dialog.vjp-dialog::backdrop {
 .vjp-net-pnl {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -390,10 +416,10 @@ dialog.vjp-dialog::backdrop {
 
 .vjp-sym-row {
   display: grid;
-  grid-template-columns: 44px 1fr 56px;
+  grid-template-columns: 42px 1fr 54px;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .vjp-sym-name {
@@ -402,15 +428,15 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-sym-track {
-  height: 5px;
-  background: #1b2230;
-  border-radius: 2px;
+  height: 3px;
+  background: var(--vjp-panel-2);
+  border-radius: 1px;
   overflow: hidden;
 }
 
 .vjp-sym-fill {
   height: 100%;
-  border-radius: 2px;
+  border-radius: 1px;
 }
 
 .vjp-sym-fill.is-pos { background: var(--vjp-pos); }
@@ -427,7 +453,7 @@ dialog.vjp-dialog::backdrop {
 .vjp-workspace-split {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 400px 1fr;
+  grid-template-columns: 380px 1fr;
   border-bottom: 1px solid var(--vjp-border);
   background: var(--vjp-bg);
 }
@@ -436,15 +462,17 @@ dialog.vjp-dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 11px 16px;
+  min-height: 34px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--vjp-border);
-  background: var(--vjp-surface);
+  background: var(--vjp-panel);
 }
 
 .vjp-pane-title {
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: #f1f5f9;
+  letter-spacing: 0.02em;
+  color: var(--vjp-text-strong);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -460,25 +488,32 @@ dialog.vjp-dialog::backdrop {
 .vjp-cal-nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+}
+
+.vjp-cal-nav .vjp-btn-ghost {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
 }
 
 .vjp-cal-month {
   font-family: ui-monospace, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  min-width: 78px;
+  min-width: 74px;
   text-align: center;
+  color: var(--vjp-text);
 }
 
 .vjp-cal-legend {
   display: flex;
   gap: 14px;
-  padding: 5px 14px;
-  font-size: 10.5px;
+  padding: 5px 12px;
+  font-size: 10px;
   color: var(--vjp-muted);
   border-bottom: 1px solid var(--vjp-border);
-  background: #0d1118;
+  background: var(--vjp-bg);
 }
 
 .vjp-legend-item {
@@ -488,14 +523,14 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
   display: inline-block;
 }
 
-.vjp-dot.is-rf { background: #ef4444; }
-.vjp-dot.is-holiday { background: #f59e0b; }
+.vjp-dot.is-rf { background: var(--vjp-neg); }
+.vjp-dot.is-holiday { background: var(--vjp-warn); }
 
 .vjp-cal-grid {
   display: grid;
@@ -506,10 +541,12 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-cal-wd {
-  background: #0d1118;
-  color: var(--vjp-dim);
-  font-size: 10.5px;
+  background: var(--vjp-panel);
+  color: var(--vjp-muted);
+  font-size: 10px;
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   text-align: center;
   padding: 4px 0;
 }
@@ -525,26 +562,25 @@ dialog.vjp-dialog::backdrop {
   text-align: left;
   color: var(--vjp-text);
   cursor: pointer;
-  transition: background 100ms ease;
+  transition: background 90ms ease;
 }
 
 .vjp-cal-cell.is-empty {
-  background: #090c11;
+  background: #080a0f;
   cursor: default;
 }
 
 .vjp-cal-cell:not(.is-empty):hover {
-  background: #161d2b;
+  background: var(--vjp-panel-2);
 }
 
-.vjp-cal-cell.is-win { background: rgba(16, 185, 129, 0.08); }
-.vjp-cal-cell.is-win-strong { background: rgba(16, 185, 129, 0.17); }
-.vjp-cal-cell.is-loss { background: rgba(244, 63, 94, 0.08); }
-.vjp-cal-cell.is-loss-strong { background: rgba(244, 63, 94, 0.17); }
+.vjp-cal-cell.is-win { background: rgba(16, 185, 129, 0.06); }
+.vjp-cal-cell.is-win-strong { background: rgba(16, 185, 129, 0.13); }
+.vjp-cal-cell.is-loss { background: rgba(239, 68, 68, 0.06); }
+.vjp-cal-cell.is-loss-strong { background: rgba(239, 68, 68, 0.13); }
 .vjp-cal-cell.is-selected {
-  outline: 1.5px solid var(--vjp-cyan);
-  outline-offset: -1.5px;
-  background: rgba(56, 189, 248, 0.12);
+  box-shadow: inset 0 0 0 1px var(--vjp-accent);
+  background: rgba(59, 130, 246, 0.1);
 }
 
 .vjp-cal-top {
@@ -556,7 +592,7 @@ dialog.vjp-dialog::backdrop {
 
 .vjp-cal-day {
   font-family: ui-monospace, monospace;
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--vjp-muted);
 }
 
@@ -575,15 +611,15 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-cal-badge.is-rf {
-  background: rgba(239, 68, 68, 0.22);
+  background: rgba(239, 68, 68, 0.16);
   color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.45);
+  border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
 .vjp-cal-badge.is-holiday {
-  background: rgba(245, 158, 11, 0.2);
+  background: rgba(245, 158, 11, 0.15);
   color: #fcd34d;
-  border: 1px solid rgba(245, 158, 11, 0.45);
+  border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
 .vjp-cal-pnl {
@@ -593,7 +629,7 @@ dialog.vjp-dialog::backdrop {
   font-weight: 600;
 }
 
-.vjp-cal-pnl.is-flat { color: #334155; }
+.vjp-cal-pnl.is-flat { color: var(--vjp-dim); }
 
 .vjp-cal-cnt {
   font-size: 9.5px;
@@ -614,57 +650,58 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-replay-sym {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--vjp-text-strong);
 }
 
 .vjp-replay-pnl {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
 }
 
 .vjp-status-pill {
-  font-size: 10.5px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid var(--vjp-border-strong);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--vjp-r-sm);
+  border: 1px solid var(--vjp-border);
   color: var(--vjp-muted);
-  background: var(--vjp-elev);
+  background: var(--vjp-bg);
 }
 
 .vjp-status-pill.is-live {
   color: var(--vjp-pos);
-  border-color: rgba(16, 185, 129, 0.4);
-  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
 }
 
 .vjp-replay-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 18px;
-  padding: 8px 16px;
-  font-size: 11.5px;
+  padding: 6px 14px;
+  font-size: 11px;
   color: var(--vjp-muted);
   border-bottom: 1px solid var(--vjp-border);
-  background: #0d1118;
+  background: var(--vjp-bg);
 }
 
 .vjp-replay-meta strong {
-  color: var(--vjp-text);
+  color: var(--vjp-muted);
   font-weight: 600;
 }
 
 .vjp-replay-meta em {
   font-style: normal;
-  color: #f8fafc;
+  color: var(--vjp-text-strong);
 }
 
 .vjp-replay-canvas {
   flex: 1 1 auto;
   min-block-size: 330px;
-  padding: 14px 18px 12px;
-  background: #090c11;
+  padding: 10px 14px 8px;
+  background: var(--vjp-bg);
   display: flex;
   align-items: center;
 }
@@ -677,49 +714,52 @@ dialog.vjp-dialog::backdrop {
 
 .vjp-note-editor {
   display: grid;
-  grid-template-columns: 1fr 190px auto;
-  gap: 8px;
-  padding: 11px 16px;
+  grid-template-columns: 1fr 185px auto;
+  gap: 6px;
+  padding: 8px 12px;
   border-top: 1px solid var(--vjp-border);
-  background: var(--vjp-surface);
+  background: var(--vjp-panel);
 }
 
 .vjp-note-input,
 .vjp-tag-input,
 .vjp-search,
 .vjp-select {
+  height: 26px;
   background: var(--vjp-bg);
   color: var(--vjp-text);
   border: 1px solid var(--vjp-border);
-  border-radius: 4px;
-  padding: 5px 8px;
-  font-size: 12px;
+  border-radius: var(--vjp-r-sm);
+  padding: 0 8px;
+  font-size: 11.5px;
 }
 
 .vjp-note-input:focus,
 .vjp-tag-input:focus,
 .vjp-search:focus,
 .vjp-select:focus {
-  outline: 1px solid var(--vjp-cyan);
-  border-color: var(--vjp-cyan);
+  outline: none;
+  border-color: var(--vjp-accent);
 }
 
 .vjp-btn-primary {
-  background: #0f3a2e;
-  color: #a7f3d0;
-  border: 1px solid #10b981;
-  border-radius: 4px;
-  padding: 5px 12px;
-  font-size: 12px;
+  height: 26px;
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--vjp-pos);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  border-radius: var(--vjp-r-sm);
+  padding: 0 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .vjp-btn-primary:hover {
-  background: #14533f;
+  background: rgba(16, 185, 129, 0.22);
+  border-color: var(--vjp-pos);
 }
 
-/* ---- Trade History Table ---- */
+/* ---- Trade History Table (Bottom Dock Style) ---- */
 .vjp-table-pane {
   flex-shrink: 0;
   display: flex;
@@ -728,24 +768,30 @@ dialog.vjp-dialog::backdrop {
 
 .vjp-count-pill {
   font-family: ui-monospace, monospace;
-  font-size: 11px;
-  background: var(--vjp-elev);
+  font-size: 10.5px;
+  background: var(--vjp-bg);
   border: 1px solid var(--vjp-border);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--vjp-r-sm);
   color: var(--vjp-muted);
 }
 
 .vjp-filters {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
+}
+
+.vjp-filters .vjp-select,
+.vjp-filters .vjp-search {
+  height: 24px;
+  font-size: 11px;
 }
 
 .vjp-table-scroll {
   overflow-x: auto;
-  max-height: 245px;
+  max-height: 235px;
   overflow-y: auto;
 }
 
@@ -753,19 +799,21 @@ dialog.vjp-dialog::backdrop {
   width: 100%;
   min-inline-size: 860px;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .vjp-table th {
   position: sticky;
   top: 0;
-  background: #121722;
+  background: var(--vjp-panel);
   color: var(--vjp-muted);
   font-weight: 600;
-  font-size: 11px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   text-align: left;
   border-bottom: 1px solid var(--vjp-border-strong);
-  padding: 7px 10px;
+  padding: 6px 10px;
   z-index: 2;
 }
 
@@ -783,12 +831,14 @@ dialog.vjp-dialog::backdrop {
   justify-content: space-between;
   gap: 4px;
   width: 100%;
-  min-height: 28px;
-  padding: 6px 10px;
+  min-height: 26px;
+  padding: 5px 10px;
   background: transparent;
   border: 0;
   color: inherit;
   font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
   cursor: pointer;
   text-align: inherit;
 }
@@ -798,7 +848,7 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-sort-btn:hover {
-  color: #f8fafc;
+  color: var(--vjp-text-strong);
 }
 
 .vjp-sort-ico::after {
@@ -814,56 +864,56 @@ dialog.vjp-dialog::backdrop {
 
 th[aria-sort="ascending"] .vjp-sort-ico::after {
   border-top: 0;
-  border-bottom: 4.5px solid var(--vjp-cyan);
+  border-bottom: 4.5px solid var(--vjp-accent);
 }
 
 th[aria-sort="descending"] .vjp-sort-ico::after {
-  border-top: 4.5px solid var(--vjp-cyan);
+  border-top: 4.5px solid var(--vjp-accent);
 }
 
 .vjp-table td {
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-bottom: 1px solid var(--vjp-border);
   vertical-align: middle;
 }
 
 .vjp-trade-row {
   cursor: pointer;
-  transition: background 90ms ease;
+  transition: background 80ms ease;
 }
 
 .vjp-trade-row:hover {
-  background: #151c28;
+  background: var(--vjp-panel-2);
 }
 
 .vjp-trade-row.is-selected {
-  background: rgba(56, 189, 248, 0.1);
-  box-shadow: inset 3px 0 0 var(--vjp-cyan);
+  background: rgba(59, 130, 246, 0.09);
+  box-shadow: inset 2px 0 0 var(--vjp-accent);
 }
 
 .vjp-sym-cell {
   font-weight: 600;
-  color: #f1f5f9;
+  color: var(--vjp-text-strong);
 }
 
 .vjp-side-tag {
   font-family: ui-monospace, monospace;
   font-size: 10px;
   font-weight: 700;
-  padding: 1.5px 5px;
-  border-radius: 3px;
+  padding: 1px 5px;
+  border-radius: var(--vjp-r-sm);
 }
 
 .vjp-side-tag.is-long {
-  color: #34d399;
-  background: rgba(16, 185, 129, 0.12);
+  color: var(--vjp-pos);
+  background: rgba(16, 185, 129, 0.1);
   border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
 .vjp-side-tag.is-short {
-  color: #fb7185;
-  background: rgba(244, 63, 94, 0.12);
-  border: 1px solid rgba(244, 63, 94, 0.3);
+  color: var(--vjp-neg);
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
 .vjp-note-cell {
@@ -875,7 +925,7 @@ th[aria-sort="descending"] .vjp-sort-ico::after {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--vjp-muted);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .vjp-tag-list {
@@ -886,11 +936,11 @@ th[aria-sort="descending"] .vjp-sort-ico::after {
 
 .vjp-tag {
   font-size: 9.5px;
-  color: var(--vjp-cyan);
-  background: rgba(56, 189, 248, 0.08);
-  border: 1px solid rgba(56, 189, 248, 0.2);
+  color: var(--vjp-muted);
+  background: var(--vjp-panel-2);
+  border: 1px solid var(--vjp-border);
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: 2px;
 }
 
 .vjp-empty-row td {

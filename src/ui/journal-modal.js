@@ -170,8 +170,8 @@ export function mountVestJournalApp({
       <div class="vjp-shell">
         <header class="vjp-toolbar">
           <div class="vjp-toolbar-left">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="1" y="1" width="14" height="14" rx="3" stroke="#2dd4bf" stroke-width="1.3"/>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1" y="1" width="14" height="14" rx="2.5" stroke="#2a3346" stroke-width="1.3"/>
               <path d="M3.5 11L6.8 7.5L9.5 9.4L12.5 4.8" stroke="#10b981" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <h1 id="vjp-dialog-title" class="vjp-title">${escapeHtml(t(state.locale, 'appTitle'))}</h1>

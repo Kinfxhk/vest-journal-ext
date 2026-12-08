@@ -26,9 +26,8 @@ export function renderDynamicIslandHtml({ stats, locale = 'zh-HK', nowMs = Date.
     <div class="vjp-island-inner">
       <div class="vjp-island-brand">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M2.5 11.5L6.5 7.5L9.5 9.5L13.5 4.5" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="2.5" cy="11.5" r="1.5" fill="#38bdf8"/>
-          <circle cx="13.5" cy="4.5" r="1.5" fill="#f59e0b"/>
+          <rect x="1" y="1" width="14" height="14" rx="2.5" stroke="#2a3346" stroke-width="1.2"/>
+          <path d="M3.5 11L6.8 7.5L9.5 9.4L12.5 4.8" stroke="#10b981" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <span class="vjp-island-name">VJP</span>
         <span class="vjp-island-ro">${escapeHtml(isDemo ? t(locale, 'demoBadge') : t(locale, 'readOnlyBadge'))}</span>
