@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Vest Journal Pro (by KINFX)",
   "short_name": "Vest Journal Pro",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "description": "Unofficial read-only Vest Markets trade journal: Dynamic Island PnL, win-rate rings, Red-Folder calendar, K-line trade replay.",
   "minimum_chrome_version": "114",
   "permissions": ["storage"],
@@ -13,7 +13,7 @@
   "content_scripts": [
     {
       "matches": ["https://next.vestmarkets.com/*"],
-      "js": ["src/content/loader.js"],
+      "js": ["src/content/main.bundle.js"],
       "css": ["src/ui/styles.css"],
       "run_at": "document_start"
     },
@@ -26,7 +26,10 @@
   "web_accessible_resources": [
     {
       "resources": ["src/content/vest-page-bridge.js"],
-      "matches": ["https://next.vestmarkets.com/*"]
+      "matches": [
+        "https://next.vestmarkets.com/*",
+        "https://trade.vestmarkets.com/*"
+      ]
     }
   ],
   "action": {

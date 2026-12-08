@@ -9,6 +9,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 const RUNTIME_ENTRIES = ['manifest.json', 'src', 'icons', 'LICENSE', 'PRIVACY.md'];
 
+// Content scripts cannot dynamically import extension modules (Chrome blocks it),
+// so the ES-module graph is bundled into one classic script before packaging.
+const bundle = spawnSync(process.execPath, [join(ROOT, 'tools/bundle-content.mjs')], {
+  cwd: ROOT,
+  encoding: 'utf8',
+});
+if (bundle.status !== 0) throw new Error(`bundle failed: ${bundle.stderr || bundle.stdout}`);
+process.stdout.write(bundle.stdout);
+
 const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
 const version = manifest.version;
 const unpackedDir = join(DIST, 'vest-journal-pro-chrome');

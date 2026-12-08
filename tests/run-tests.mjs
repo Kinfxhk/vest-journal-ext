@@ -270,6 +270,24 @@ test('compliance: manifest & page bridge are 100% read-only with minimal permiss
   assert.equal(/\.json\(\)\s*\.then/.test(bridge), false, 'response bodies are size-capped before parsing');
 });
 
+test('content script is a self-contained classic bundle (no runtime module fetch)', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+  const entry = manifest.content_scripts[0].js;
+  assert.deepEqual(entry, ['src/content/main.bundle.js'], 'content script must be the bundle, not a loader');
+
+  const bundle = readFileSync(join(ROOT, 'src/content/main.bundle.js'), 'utf8');
+  // Chrome blocks import() of extension modules from content scripts, which
+  // silently killed the whole UI; the bundle must not fetch modules at runtime.
+  const getUrlUses = bundle.match(/chrome\.runtime\.getURL\s*\([^)]*\)/g) ?? [];
+  assert.ok(
+    getUrlUses.every((u) => u.includes('vest-page-bridge.js')),
+    'chrome.runtime.getURL may only reference the web-accessible bridge'
+  );
+  assert.equal(/\bimport\s*\(/.test(bundle), false, 'bundle must not use dynamic import()');
+  assert.ok(/__def\(/.test(bundle), 'bundle uses the module factory registry');
+  assert.ok(bundle.includes('mountVestJournalApp'), 'bundle carries the UI entry point');
+});
+
 test('themes: 8 curated themes with bilingual labels, zero emojis, CSS tokens & persistence key', () => {
   const expectedIds = [
     'terminal-slate',
