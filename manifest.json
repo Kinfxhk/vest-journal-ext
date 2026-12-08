@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Vest Journal Pro (by KINFX)",
+  "short_name": "Vest Journal Pro",
+  "version": "1.0.0",
+  "description": "100% read-only Vest Markets trade journal: Dynamic Island stats, circular win-rate rings, holiday/Red-Folder PnL calendar, and click-to-replay chart markers.",
+  "minimum_chrome_version": "114",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://next.vestmarkets.com/*",
+    "https://api-gateway.hz.vestmarkets.com/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://next.vestmarkets.com/*"],
+      "js": ["src/content/loader.js"],
+      "css": ["src/ui/styles.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/content/vest-page-bridge.js",
+        "src/content/*.js",
+        "src/shared/*.js",
+        "src/ui/*.js"
+      ],
+      "matches": ["https://next.vestmarkets.com/*"]
+    }
+  ],
+  "action": {
+    "default_title": "Vest Journal Pro",
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

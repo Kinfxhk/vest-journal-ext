@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-HK">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vest Journal Pro — Standalone Interactive Demo</title>
+    <link rel="stylesheet" href="../src/ui/styles.css" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        background: #07090e;
+        color: #94a3b8;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans HK", sans-serif;
+      }
+      .demo-backdrop {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        padding: 80px 24px 24px;
+        box-sizing: border-box;
+        background:
+          radial-gradient(circle at 50% 18%, rgba(56, 189, 248, 0.06), transparent 55%),
+          linear-gradient(to bottom, #07090e, #0b0e14);
+      }
+      .demo-card {
+        max-width: 560px;
+        text-align: center;
+        border: 1px solid #1f2937;
+        background: #10141c;
+        border-radius: 8px;
+        padding: 24px;
+      }
+      .demo-card h2 {
+        margin: 0 0 8px;
+        color: #f8fafc;
+        font-size: 16px;
+      }
+      .demo-card p {
+        margin: 0 0 16px;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .demo-open-btn {
+        background: #162231;
+        color: #e0f2fe;
+        border: 1px solid #38bdf8;
+        border-radius: 5px;
+        padding: 8px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="demo-backdrop">
+      <div class="demo-card">
+        <h2>Vest Journal Pro — Interactive Demo</h2>
+        <p>點擊上方靈動島的「展開日誌」按鈕，或按下方按鈕開啟完整交易日誌與 K 線入場/出場覆盤系統。</p>
+        <button type="button" class="demo-open-btn" id="demo-open-btn">開啟 Vest Journal Pro</button>
+      </div>
+    </main>
+    <script type="module" src="./demo.js"></script>
+  </body>
+</html>
