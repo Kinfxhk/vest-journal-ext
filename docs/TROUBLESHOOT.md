@@ -30,7 +30,7 @@ Go to `chrome://extensions` → Vest Journal Pro → the version **must be 1.0.3
 
 ## 2. Chrome 要授予網站存取權 / Grant site access
 
-![Site access](01-site-access.png)
+![Site access](troubleshoot/01-site-access.png)
 
 `chrome://extensions` → Vest Journal Pro **詳情資料** → **網站存取權**：
 **`chrome://extensions` → Vest Journal Pro → Details → Site access:**
@@ -46,7 +46,7 @@ Go to `chrome://extensions` → Vest Journal Pro → the version **must be 1.0.3
 
 ## 3. 成功嘅樣 / What success looks like
 
-![Working island](02-working-island.png)
+![Working island](troubleshoot/02-working-island.png)
 
 頁面頂部（網址列下方）會出現一條黑色膠囊，左邊寫 `VJP · DEMO DATA`（或 `READ-ONLY`），右邊有 **Open Journal**。
 A dark pill appears under the address bar: `VJP · DEMO DATA` (or `READ-ONLY`) on the left, **Open Journal** on the right.
