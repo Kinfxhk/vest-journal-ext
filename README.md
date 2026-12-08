@@ -10,18 +10,41 @@
 
 ---
 
+## ⚠️ 支援哪個 Vest 網址？ / Which Vest URL is supported?
+
+| 網址 URL | 平台 Platform | 支援 Supported |
+|---|---|---|
+| `next.vestmarkets.com` | Vest 2.0（現行交易平台 / current terminal） | ✅ 完整功能 / full UI |
+| `trade.vestmarkets.com` | 舊平台，2026-12-11 停用 / legacy, deprecated 2026-12-11 | ⚠️ 只顯示切換提示 / pointer only |
+| `www.vestmarkets.com`、`docs.`、`mt.`（MetaTrader） | 官網、文件、MT 下單 / site, docs, MT terminal | ❌ 不注入 / not injected |
+
+**裝完但頁面冇顯示？ / Installed but nothing shows?**
+1. 確認網址列係 `next.vestmarkets.com`（唔係 `trade.` 或 `www.`）。舊平台架構不同，日誌面板唔會喺該處載入。
+2. 確認已登入（未登入只會見到登入畫面）。
+3. 到 `chrome://extensions` 檢查該擴充功能卡片有無錯誤（紅色「錯誤」按鈕），並確認已啟用。
+4. 若你係用「載入未封裝項目」安裝，資料夾頂層必須直接見到 `manifest.json`，唔可以在 ZIP 內或双層資料夾。
+5. 商店版與未封裝版同時存在時，請只保留一個，否則兩個動態島會重疊。
+
+1. Check the address bar says `next.vestmarkets.com` (not `trade.` or `www.`).
+2. Make sure you are logged in.
+3. Check `chrome://extensions` for an error badge on the card and confirm it is enabled.
+4. If loaded unpacked, the folder must contain `manifest.json` at its top level.
+5. Keep only one copy (store or unpacked) installed, or two islands will render.
+
+---
+
 ## ⬇️ 下載安裝（新手 3 分鐘）/ Download & Install (3 minutes)
 
-[![Download v1.0.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download-v1.0.0-10b981?style=for-the-badge)](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip)
+[![Download v1.0.1](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download-v1.0.1-10b981?style=for-the-badge)](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.1/vest-journal-pro-v1.0.1-chrome.zip)
 
-**👉 一鍵下載 / One-click download:** [`vest-journal-pro-v1.0.0-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip) · [所有版本 / All releases](https://github.com/Kinfxhk/vest-journal-ext/releases)
+**👉 一鍵下載 / One-click download:** [`vest-journal-pro-v1.0.1-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.1/vest-journal-pro-v1.0.1-chrome.zip) · [所有版本 / All releases](https://github.com/Kinfxhk/vest-journal-ext/releases)
 
 按以下五個步驟即可完成，無需開發者工具、無需 `git`、無需 `npm`。
 Five steps, no developer tools, no `git`, no `npm`.
 
 | # | 中文 | English |
 |---|---|---|
-| 1 | **下載 ZIP**：點擊上方綠色按鈕，`vest-journal-pro-v1.0.0-chrome.zip` 會存入「下載」資料夾。 | **Download the ZIP** with the green button above; it lands in your Downloads folder. |
+| 1 | **下載 ZIP**：點擊上方綠色按鈕，`vest-journal-pro-v1.0.1-chrome.zip` 會存入「下載」資料夾。 | **Download the ZIP** with the green button above; it lands in your Downloads folder. |
 | 2 | **解壓縮**：雙擊 ZIP 即可。解壓後應得到一個資料夾，資料夾頂層**直接可見 `manifest.json`**（macOS：Finder 解壓；Windows：右鍵 → 解壓縮全部）。請勿在 ZIP 內直接操作。 | **Unzip it.** Double-click the ZIP. The result must be a folder that contains `manifest.json` **at its top level** (Mac: Finder; Windows: right-click → Extract All). Never work inside the ZIP. |
 | 3 | **開啟擴充功能頁**：於 Chrome 網址欄輸入 `chrome://extensions`。 | **Open `chrome://extensions`** in Chrome's address bar. |
 | 4 | **啟用開發人員模式**：於頁面右上角開啟 Developer mode（開發人員模式）。 | **Turn on Developer mode** (toggle at the top-right of that page). |
@@ -96,8 +119,8 @@ Five steps, no developer tools, no `git`, no `npm`.
 > The 5 steps in the **Download & Install** section above are the fastest path; this is the expanded version.
 
 1. **取得擴充功能檔案 / Get the extension bundle**
-   - 下載已編譯版本：[`vest-journal-pro-v1.0.0-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip)（或到 [Releases](https://github.com/Kinfxhk/vest-journal-ext/releases) 選擇最新版本），解壓成資料夾。
-   - Download [`vest-journal-pro-v1.0.0-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip) (or the latest [Release](https://github.com/Kinfxhk/vest-journal-ext/releases)) and unzip it.
+   - 下載已編譯版本：[`vest-journal-pro-v1.0.1-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.1/vest-journal-pro-v1.0.1-chrome.zip)（或到 [Releases](https://github.com/Kinfxhk/vest-journal-ext/releases) 選擇最新版本），解壓成資料夾。
+   - Download [`vest-journal-pro-v1.0.1-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.1/vest-journal-pro-v1.0.1-chrome.zip) (or the latest [Release](https://github.com/Kinfxhk/vest-journal-ext/releases)) and unzip it.
    - 開發者自行編譯 / Developers can rebuild from source:
      ```bash
      npm run build   # outputs dist/vest-journal-pro-chrome/ and a zip
