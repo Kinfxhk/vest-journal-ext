@@ -1,5 +1,8 @@
 # Vest Journal Pro
 
+> 🔧 **裝完冇顯示？先睇 [30 秒排查](docs/TROUBLESHOOT.md) — 90% 係版本／網址／網站存取權。**
+> **Installed but nothing shows? Read the [30-second checklist](docs/TROUBLESHOOT.md) first — it is almost always the version, the URL, or site access.**
+
 100% 只讀（Read-Only）、零遙測（Zero-Telemetry）的 **Vest Markets** (`next.vestmarkets.com`) Chrome MV3 交易日誌、盈虧宏觀日曆及 K 線覆盤擴充功能，並附帶可獨立運行的互動示範網頁。
 
 > 「只讀」指本擴充功能**不會向 Vest 發出任何寫入請求**（不下單、不改單、不平倉、不改優惠碼）；點擊交易紀錄時，會在主圖上繪製入場／出場標記，該操作僅改變畫面顯示。
