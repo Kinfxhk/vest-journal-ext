@@ -113,7 +113,9 @@ export function computeJournalStats(trades = [], referenceDateStr = null) {
   const shortWinRate = shortTotal > 0 ? (shortWins / shortTotal) * 100 : 0;
   const avgWin = wins > 0 ? grossProfit / wins : 0;
   const avgLoss = losses > 0 ? grossLoss / losses : 0;
-  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 9.99 : 0;
+  // Profit factor = gross profit / gross loss. With no losing trades the ratio is
+  // genuinely infinite — never substitute a numeric cap.
+  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
   const refDate = referenceDateStr || (list[0] ? toHktDateStr(list[0].exitTime) : toHktDateStr(Date.now()));
   const todayRec = byDate.get(refDate) || { date: refDate, trades: 0, wins: 0, netPnl: 0 };

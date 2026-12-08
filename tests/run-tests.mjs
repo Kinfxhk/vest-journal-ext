@@ -223,11 +223,51 @@ test('candlestick-replay: view zoom / pan changes the visible window and price s
   assert.ok((svgFull.match(/<rect /g) || []).length > bodies, 'zoomed view draws fewer candle bodies');
 });
 
+test('journal-math: profit factor is Infinity with no losses and 0 with no profits', () => {
+  const t = (i, pnl) => ({
+    id: `pf-${i}`,
+    symbol: 'BTC-PERP',
+    side: 'LONG',
+    entryTime: 1_796_700_000_000 + i * 60_000,
+    exitTime: 1_796_703_600_000 + i * 60_000,
+    entryPrice: 97000,
+    exitPrice: 97000 + pnl,
+    size: 1,
+    netPnl: pnl,
+    dateStr: '2026-12-08',
+  });
+
+  const winOnly = computeJournalStats([t(1, 500), t(2, 250)]);
+  assert.equal(winOnly.profitFactor, Infinity, 'all-win sample must be infinite, never a fabricated cap');
+  assert.equal(winOnly.losses, 0);
+
+  const lossOnly = computeJournalStats([t(1, -400)]);
+  assert.equal(lossOnly.profitFactor, 0);
+
+  const mixed = computeJournalStats([t(1, 500), t(2, -250)]);
+  assert.ok(Number.isFinite(mixed.profitFactor));
+  assert.equal(mixed.profitFactor, 2);
+
+  const html = renderAnalyticsStrip(winOnly, 'zh-HK');
+  assert.ok(html.includes('∞'), 'the profit-factor ring prints the infinity glyph');
+  assert.equal(html.includes('9.99'), false, 'no fake cap anywhere in the rendered strip');
+});
+
 test('compliance: manifest & page bridge are 100% read-only with minimal permissions', () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
   assert.deepEqual(manifest.permissions, ['storage']);
+  assert.equal(manifest.host_permissions ?? null, null, 'no host permissions may be declared');
+  assert.deepEqual(
+    manifest.web_accessible_resources.map((w) => w.resources).flat(),
+    ['src/content/vest-page-bridge.js'],
+    'only the page bridge is web-accessible'
+  );
   const bridge = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
   assert.equal(/['"](POST|PUT|DELETE)['"]/.test(bridge), false);
+  // The wrapper must only observe GET responses; anything else would be a write path.
+  assert.ok(/method === 'GET'/.test(bridge), 'fetch wrapper gates on GET');
+  assert.ok(/__vjpMethod === 'GET'/.test(bridge), 'XHR wrapper gates on GET');
+  assert.equal(/\.json\(\)\s*\.then/.test(bridge), false, 'response bodies are size-capped before parsing');
 });
 
 test('themes: 8 curated themes with bilingual labels, zero emojis, CSS tokens & persistence key', () => {

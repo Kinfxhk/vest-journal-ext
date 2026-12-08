@@ -1,8 +1,46 @@
 # Privacy Policy — Vest Journal Pro
 
-**Vest Journal Pro** is a 100% read-only, zero-telemetry trade journal extension for `next.vestmarkets.com`.
+_Last updated: 2026-12-08 · Applies to extension version 1.0.0_
 
-- **Zero Telemetry & Zero Analytics:** No usage metrics, crash reports, or personal trade data are ever transmitted to any third-party server.
-- **100% Read-Only:** The extension never places, modifies, or cancels orders, never executes copy trades, and never mutates checkout or coupon inputs.
-- **Local-Only Storage:** Your review notes, trade tags, language preference, and cached trade history are stored strictly on your own device via `chrome.storage.local` (or `localStorage` in the standalone Demo).
-- **Minimal Permissions:** Only `storage` is requested, with host access restricted to `https://next.vestmarkets.com/*` and `https://api-gateway.hz.vestmarkets.com/*` for reading your active session's trade history.
+**Vest Journal Pro** ("the extension") is an unofficial, read-only trade-journal overlay for `next.vestmarkets.com`, published by KINFX. It is not affiliated with, endorsed by, or operated by Vest Markets.
+
+## 1. What the extension does with data
+
+The extension has three kinds of data handling, and all three happen **inside your own browser**:
+
+1. **Passive observation of the page's own responses.** When you are logged in to `next.vestmarkets.com`, that page makes its own HTTPS `GET` requests to `*.vestmarkets.com` to load your account, positions, executions and history. The extension attaches a small script to that page which **clones those already-completed responses** (JSON only, GET only) so the journal can display them. The original request and response are returned to the page untouched; the extension never issues its own network requests, never adds headers, and never reads cookies, `Authorization` headers or any login credential.
+2. **Local storage.** Trades parsed from those responses, your review notes/tags, and your theme/language preferences are written to `chrome.storage.local` in your own Chrome profile.
+3. **Chart highlighting on request.** When you click a trade row, the extension may call the page's own TradingView chart API (`setVisibleRange`, `createShape`, `removeEntity`) to draw entry/exit markers on the chart that is already on screen. This only changes what is drawn on the page, never the account.
+
+## 2. What is never done
+
+- **No telemetry.** No analytics, no crash reporting, no usage counters, no advertising identifiers.
+- **No third-party servers.** The extension contains no code that sends data anywhere except the Vest Markets pages you are already using. There is no developer backend.
+- **No remote code.** All JavaScript ships inside the extension package; nothing is fetched and executed at runtime (`eval` / `new Function` are not used).
+- **No trading actions.** No order placement, modification, cancellation, copy trading, deposit, withdrawal or checkout/coupon mutation. The extension never writes to the Vest API.
+- **No credential access.** No `cookies`, `history`, `tabs`, `webRequest` or `debugger` permissions are requested.
+
+## 3. Permissions and why
+
+| Permission / scope | Why it exists |
+|---|---|
+| `storage` | Saves your trade cache, notes, tags and display preferences locally in your browser profile. |
+| Content script on `https://next.vestmarkets.com/*` | Required to render the journal overlay on your own Vest Markets trading page and to read the page's already-loaded JSON responses. |
+
+The extension declares **no host permissions** and makes **no extension-initiated requests**. It cannot read data from any other website.
+
+## 4. Data retention and deletion
+
+All data lives in `chrome.storage.local` on your device. Removing the extension (or clearing its data from `chrome://extensions`) deletes everything; there is no copy elsewhere to delete.
+
+## 5. Affiliate disclosure
+
+The About panel and the toolbar popup contain a link to Vest Markets carrying the author's referral code `KINFX`. If you sign up through it, the author may receive a commission from Vest Markets at no extra cost to you. The link is static information — the extension never injects the code, never changes checkout or coupon fields, and does not personalise offers.
+
+## 6. Children and financial advice
+
+The extension is a record-keeping and review aid for adults who already hold a Vest Markets account. It provides no signals, no trade recommendations and no investment advice. Trading derivatives involves substantial risk of loss.
+
+## 7. Changes and contact
+
+Material changes to this policy will be published in this repository with a new "last updated" date. Contact: open an issue at <https://github.com/Kinfxhk/vest-journal-ext/issues>.

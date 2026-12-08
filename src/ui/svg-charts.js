@@ -83,13 +83,14 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
 
   // Profit factor visual ring: ratio of avgWin / (avgWin + avgLoss)
   const avgSum = stats.avgWin + stats.avgLoss;
+  const pfInfinite = !Number.isFinite(stats.profitFactor);
   const avgRatioPct = avgSum > 0 ? (stats.avgWin / avgSum) * 100 : 50;
   const pfRing = renderDonutRing({
     label: t(locale, 'statsProfitFactor'),
-    percent: avgRatioPct,
-    centerText: stats.profitFactor.toFixed(2),
+    percent: pfInfinite ? 100 : avgRatioPct,
+    centerText: pfInfinite ? '∞' : stats.profitFactor.toFixed(2),
     subText: `+$${stats.avgWin.toFixed(0)} / -$${stats.avgLoss.toFixed(0)}`,
-    strokeColor: stats.profitFactor >= 1.5 ? 'var(--vjp-pos, #10b981)' : stats.profitFactor >= 1.0 ? 'var(--vjp-warn, #f59e0b)' : 'var(--vjp-neg, #ef4444)',
+    strokeColor: pfInfinite || stats.profitFactor >= 1.5 ? 'var(--vjp-pos, #10b981)' : stats.profitFactor >= 1.0 ? 'var(--vjp-warn, #f59e0b)' : 'var(--vjp-neg, #ef4444)',
   });
 
   const maxAbsSym = Math.max(1, ...stats.symbolBreakdown.map((s) => Math.abs(s.netPnl)));

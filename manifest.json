@@ -20,11 +20,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": [
-        "src/content/*.js",
-        "src/shared/*.js",
-        "src/ui/*.js"
-      ],
+      "resources": ["src/content/vest-page-bridge.js"],
       "matches": ["https://next.vestmarkets.com/*"]
     }
   ],

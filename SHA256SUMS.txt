@@ -1,0 +1,1 @@
+640190aa6e8d070587ffe9a9d492c31a58bad6507b266cfc1fd00b16d8883c03  dist/vest-journal-pro-v1.0.0-chrome.zip

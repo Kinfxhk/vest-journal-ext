@@ -214,8 +214,20 @@
         const rawUrl = typeof input === 'string' ? input : input?.url || '';
         const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
         if (method === 'GET' && res && res.ok && rawUrl && isCandidateUrl(rawUrl)) {
-          const clone = res.clone();
-          clone.json().then((payload) => emitPayload(rawUrl, payload)).catch(() => {});
+          const declared = Number(res.headers?.get?.('content-length') || 0);
+          if (!declared || declared <= MAX_PAYLOAD_CHARS) {
+            const clone = res.clone();
+            clone
+              .text()
+              .then((text) => {
+                if (!text || text.length > MAX_PAYLOAD_CHARS) return null;
+                return JSON.parse(text);
+              })
+              .then((payload) => {
+                if (payload) emitPayload(rawUrl, payload);
+              })
+              .catch(() => {});
+          }
         }
       } catch {
         // never interfere with Vest fetch
@@ -241,23 +253,27 @@
     XHR.prototype.send = function vjpXhrSend() {
       try {
         if (this.__vjpMethod === 'GET' && isCandidateUrl(this.__vjpUrl)) {
-          this.addEventListener('load', () => {
-            try {
-              if (this.status < 200 || this.status >= 300) return;
-              const ct = String(this.getResponseHeader('content-type') || '');
-              let payload = null;
-              if (this.responseType === 'json' && this.response) {
-                payload = this.response;
-              } else if (typeof this.responseText === 'string' && this.responseText.length < 4_000_000) {
-                if (ct ? /json/i.test(ct) : /^\s*[[{]/.test(this.responseText)) {
-                  payload = JSON.parse(this.responseText);
+          this.addEventListener(
+            'load',
+            () => {
+              try {
+                if (this.status < 200 || this.status >= 300) return;
+                const ct = String(this.getResponseHeader('content-type') || '');
+                let payload = null;
+                if (this.responseType === 'json' && this.response) {
+                  payload = this.response;
+                } else if (typeof this.responseText === 'string' && this.responseText.length <= MAX_PAYLOAD_CHARS) {
+                  if (ct ? /json/i.test(ct) : /^\s*[[{]/.test(this.responseText)) {
+                    payload = JSON.parse(this.responseText);
+                  }
                 }
+                if (payload) emitPayload(this.__vjpUrl, payload);
+              } catch {
+                // ignore
               }
-              if (payload) emitPayload(this.__vjpUrl, payload);
-            } catch {
-              // ignore
-            }
-          });
+            },
+            { once: true }
+          );
         }
       } catch {
         // ignore

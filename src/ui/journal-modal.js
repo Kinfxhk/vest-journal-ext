@@ -597,6 +597,7 @@ export function mountVestJournalApp({
       state.selectedTradeId = null;
       state.chartViews.clear();
       state.referenceDate = null;
+      state.nowMs = Date.now();
       await onClearDemo();
       renderAll();
       showToast(t(state.locale, 'demoCleared'));
