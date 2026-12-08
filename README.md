@@ -6,6 +6,42 @@
 
 ---
 
+## ⬇️ 下載安裝（新手 3 分鐘）/ Download & Install (3 minutes)
+
+[![Download v1.0.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download-v1.0.0-10b981?style=for-the-badge)](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip)
+
+**👉 一鍵下載 / One-click download:** [`vest-journal-pro-v1.0.0-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip) · [所有版本 / All releases](https://github.com/Kinfxhk/vest-journal-ext/releases)
+
+按下面 5 步做完就得，唔需要開發者工具、唔需要 `git`、唔需要 `npm`。
+Five steps, no developer tools, no `git`, no `npm`.
+
+| # | 中文 | English |
+|---|---|---|
+| 1 | **下載 ZIP**：撳上面綠色掣，`vest-journal-pro-v1.0.0-chrome.zip` 會存去「下載」。 | **Download the ZIP** with the green button above; it lands in your Downloads folder. |
+| 2 | **解壓縮**：雙擊 ZIP 即可。解壓後會有一個資料夾，入面**直接見到 `manifest.json`**（Mac：Finder 解壓；Windows：右鍵 → 解壓縮全部）。切勿在 ZIP 內直接操作。 | **Unzip it.** Double-click the ZIP. The result must be a folder that contains `manifest.json` **at its top level** (Mac: Finder; Windows: right-click → Extract All). Never work inside the ZIP. |
+| 3 | **打開擴充功能頁**：Chrome 網址欄輸入 `chrome://extensions`。 | **Open `chrome://extensions`** in Chrome's address bar. |
+| 4 | **開「開發人員模式」**：右上角撥開 Developer mode（開發人員模式）。 | **Turn on Developer mode** (toggle at the top-right of that page). |
+| 5 | **撳「載入未封裝項目」**，揀第 2 步解壓出嚟嘅資料夾 → 完成。 | **Click “Load unpacked”** and pick the folder from step 2 — done. |
+
+**之後怎麼用 / Then:**
+
+- 去 [`https://next.vestmarkets.com`](https://next.vestmarkets.com) 登入，頁面頂部會出現 **VJP 動態島**（今日盈虧／勝率／交易數／下個紅旗）。
+  Log in at [`next.vestmarkets.com`](https://next.vestmarkets.com); the **VJP Dynamic Island** appears at the top of the page.
+- 撳 **「展開日誌 / Open Journal」** 開完整覆盤面板；撳 K 線圖可用**滾輪縮放、拖曳平移、雙擊還原**。
+  Click **Open Journal** for the full workstation; on the replay chart use **wheel to zoom, drag to pan, double-click to reset**.
+- 未有實盤紀錄時會載入**示範數據**；想清走就撳工具列嘅 **「清空示範數據」**（可隨時「重新載入示範數據」還原）。
+  If you have no closed trades yet, **demo data** loads automatically. Clear it with **“Clear Demo Data”** in the toolbar (restore anytime with “Reload Demo Data”).
+- 擴充功能有更新時：重新下載 ZIP，去 `chrome://extensions` 撳該卡片嘅 **↻** 就完成升級。
+  To update later: download the new ZIP and press **↻** on the extension card.
+
+> 🛡️ 全程只讀：不下單、不改單、不讀登入憑證、零遙測；所有交易快取與筆記只存於你自己的 Chrome 本機。
+> Read-only end to end: no orders, no mutation, no credential access, zero telemetry; trade cache and notes stay on your machine.
+
+> 🏪 Chrome Web Store 版本正在準備上架，獲批後即可一鍵安裝（無需開發人員模式）。
+> A Chrome Web Store listing is in preparation — once approved you can install with one click, no Developer mode.
+
+---
+
 ## 實機截圖與介面一覽 / Screenshots
 
 ### 1. Live Vest Markets Terminal + Dynamic Island & Journal Modal
@@ -52,11 +88,15 @@
 
 ### 方法一：Chrome 載入擴充功能 / Install Unpacked in Chrome (MV3)
 
+> 最快路徑就是上面「⬇️ 下載安裝」的 5 步。以下為同一流程的詳細版。
+> The 5 steps in the **Download & Install** section above are the fastest path; this is the expanded version.
+
 1. **取得擴充功能檔案 / Get the extension bundle**
-   - 本倉庫已內建編譯好的 `dist/vest-journal-pro-chrome/`，亦可自行執行編譯：
-   - Use the pre-built `dist/vest-journal-pro-chrome/` folder, or rebuild locally:
+   - 下載已編譯版本：[`vest-journal-pro-v1.0.0-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip)（或到 [Releases](https://github.com/Kinfxhk/vest-journal-ext/releases) 揀最新版本），解壓成資料夾。
+   - Download [`vest-journal-pro-v1.0.0-chrome.zip`](https://github.com/Kinfxhk/vest-journal-ext/releases/download/v1.0.0/vest-journal-pro-v1.0.0-chrome.zip) (or the latest [Release](https://github.com/Kinfxhk/vest-journal-ext/releases)) and unzip it.
+   - 開發者自行編譯 / Developers can rebuild from source:
      ```bash
-     npm run build
+     npm run build   # outputs dist/vest-journal-pro-chrome/ and a zip
      ```
 2. **載入至 Chrome / Load into Chrome**
    - 開啟 `chrome://extensions`
