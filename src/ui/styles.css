@@ -1,9 +1,9 @@
-/* Vest Journal Pro — Institutional Terminal Design System
-   Aligned with PerpDrill / CandleDrill:
-   #0b0e14 canvas · #10141c panel · #161b26 panel-2 · #1e2533 1px hairlines
-   #3b82f6 accent · #10b981 up · #ef4444 down · tabular-nums · zero card soup */
+/* Vest Journal Pro — Institutional Terminal & Multi-Theme Design System
+   Default: Terminal Slate (#0b0e14 canvas · #10141c panel · #161b26 panel-2 · #1e2533 hairlines)
+   Includes: Liquid Glass (Dark & Light), Obsidian OLED, Bloomberg Amber, Nordic Frost, Paper Light, Emerald Quant */
 
-.vjp-root {
+.vjp-root,
+.vjp-root[data-vjp-theme="terminal-slate"] {
   --vjp-bg: #0b0e14;
   --vjp-panel: #10141c;
   --vjp-panel-2: #161b26;
@@ -19,11 +19,270 @@
   --vjp-pos: #10b981;
   --vjp-neg: #ef4444;
   --vjp-warn: #f59e0b;
+  --vjp-ring-track: #161b26;
+  --vjp-cal-empty: #080a0f;
+  --vjp-rf-pill-bg: rgba(239, 68, 68, 0.16);
+  --vjp-rf-pill-solid: #2a1215;
+  --vjp-rf-pill-border: rgba(239, 68, 68, 0.35);
+  --vjp-rf-pill-text: #fca5a5;
+  --vjp-hol-pill-bg: rgba(245, 158, 11, 0.15);
+  --vjp-hol-pill-border: rgba(245, 158, 11, 0.35);
+  --vjp-hol-pill-text: #fcd34d;
+  --vjp-zone-pos: rgba(16, 185, 129, 0.08);
+  --vjp-zone-neg: rgba(239, 68, 68, 0.08);
+  --vjp-chart-node-fill: #0b0e14;
+  --vjp-pill-bg: #10141c;
+  --vjp-exit-win-bg: #0d221b;
+  --vjp-exit-win-text: #f1f5f9;
+  --vjp-exit-loss-bg: #251215;
+  --vjp-exit-loss-text: #f1f5f9;
+  --vjp-island-bg: rgba(16, 20, 28, 0.96);
+  --vjp-island-blur: blur(10px);
+  --vjp-island-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  --vjp-dialog-bg: var(--vjp-bg);
+  --vjp-dialog-blur: none;
+  --vjp-dialog-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
+  --vjp-backdrop: rgba(5, 7, 11, 0.78);
+  --vjp-backdrop-blur: blur(2px);
+  --vjp-table-th-bg: var(--vjp-panel);
+  --vjp-popover-bg: var(--vjp-panel);
+  --vjp-popover-blur: none;
+  --vjp-popover-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
   --vjp-r: 4px;
   --vjp-r-sm: 3px;
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans HK", sans-serif;
   color: var(--vjp-text);
+}
+
+/* 2. Liquid Glass (Dark) */
+.vjp-root[data-vjp-theme="liquid-glass"] {
+  --vjp-bg: rgba(12, 16, 26, 0.24);
+  --vjp-panel: rgba(20, 26, 40, 0.42);
+  --vjp-panel-2: rgba(30, 38, 56, 0.50);
+  --vjp-panel-3: rgba(44, 55, 80, 0.62);
+  --vjp-border: rgba(255, 255, 255, 0.11);
+  --vjp-border-strong: rgba(255, 255, 255, 0.22);
+  --vjp-grid: rgba(255, 255, 255, 0.08);
+  --vjp-text: #e2e8f0;
+  --vjp-text-strong: #f8fafc;
+  --vjp-muted: #94a3b8;
+  --vjp-dim: #64748b;
+  --vjp-accent: #60a5fa;
+  --vjp-pos: #34d399;
+  --vjp-neg: #f87171;
+  --vjp-warn: #fbbf24;
+  --vjp-ring-track: rgba(255, 255, 255, 0.12);
+  --vjp-cal-empty: rgba(8, 11, 18, 0.26);
+  --vjp-chart-node-fill: #0f141e;
+  --vjp-pill-bg: rgba(16, 20, 30, 0.86);
+  --vjp-exit-win-bg: rgba(13, 38, 28, 0.88);
+  --vjp-exit-loss-bg: rgba(42, 18, 21, 0.88);
+  --vjp-island-bg: rgba(16, 20, 30, 0.56);
+  --vjp-island-blur: blur(28px) saturate(185%);
+  --vjp-island-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 28px rgba(0, 0, 0, 0.52);
+  --vjp-dialog-bg: rgba(16, 20, 30, 0.56);
+  --vjp-dialog-blur: blur(28px) saturate(185%);
+  --vjp-dialog-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 24px 64px rgba(0, 0, 0, 0.68);
+  --vjp-backdrop: rgba(6, 10, 18, 0.34);
+  --vjp-backdrop-blur: blur(1.5px);
+  --vjp-table-th-bg: rgba(16, 20, 32, 0.86);
+  --vjp-popover-bg: rgba(18, 23, 35, 0.76);
+  --vjp-popover-blur: blur(24px) saturate(180%);
+  --vjp-popover-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 16px 40px rgba(0, 0, 0, 0.65);
+  color-scheme: dark;
+}
+
+/* 3. Liquid Glass (Light) */
+.vjp-root[data-vjp-theme="liquid-glass-light"] {
+  --vjp-bg: rgba(255, 255, 255, 0.26);
+  --vjp-panel: rgba(255, 255, 255, 0.52);
+  --vjp-panel-2: rgba(241, 245, 249, 0.68);
+  --vjp-panel-3: rgba(226, 232, 240, 0.84);
+  --vjp-border: rgba(15, 23, 42, 0.11);
+  --vjp-border-strong: rgba(15, 23, 42, 0.20);
+  --vjp-grid: rgba(15, 23, 42, 0.09);
+  --vjp-text: #0f172a;
+  --vjp-text-strong: #020617;
+  --vjp-muted: #475569;
+  --vjp-dim: #64748b;
+  --vjp-accent: #2563eb;
+  --vjp-pos: #059669;
+  --vjp-neg: #dc2626;
+  --vjp-warn: #d97706;
+  --vjp-ring-track: rgba(15, 23, 42, 0.11);
+  --vjp-cal-empty: rgba(226, 232, 240, 0.35);
+  --vjp-rf-pill-bg: rgba(220, 38, 38, 0.12);
+  --vjp-rf-pill-solid: #fee2e2;
+  --vjp-rf-pill-border: rgba(220, 38, 38, 0.35);
+  --vjp-rf-pill-text: #991b1b;
+  --vjp-hol-pill-bg: rgba(217, 119, 6, 0.13);
+  --vjp-hol-pill-border: rgba(217, 119, 6, 0.35);
+  --vjp-hol-pill-text: #92400e;
+  --vjp-zone-pos: rgba(5, 150, 105, 0.10);
+  --vjp-zone-neg: rgba(220, 38, 38, 0.10);
+  --vjp-chart-node-fill: #ffffff;
+  --vjp-pill-bg: rgba(255, 255, 255, 0.92);
+  --vjp-exit-win-bg: #dcfce7;
+  --vjp-exit-win-text: #14532d;
+  --vjp-exit-loss-bg: #fee2e2;
+  --vjp-exit-loss-text: #7f1d1d;
+  --vjp-island-bg: rgba(248, 250, 252, 0.74);
+  --vjp-island-blur: blur(28px) saturate(185%);
+  --vjp-island-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 10px 28px rgba(15, 23, 42, 0.18);
+  --vjp-dialog-bg: rgba(248, 250, 252, 0.72);
+  --vjp-dialog-blur: blur(28px) saturate(185%);
+  --vjp-dialog-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 0 0 0 0.5px rgba(255, 255, 255, 0.65), 0 24px 64px rgba(15, 23, 42, 0.24);
+  --vjp-backdrop: rgba(15, 23, 42, 0.22);
+  --vjp-backdrop-blur: blur(1.5px);
+  --vjp-table-th-bg: rgba(248, 250, 252, 0.90);
+  --vjp-popover-bg: rgba(248, 250, 252, 0.88);
+  --vjp-popover-blur: blur(24px) saturate(180%);
+  --vjp-popover-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 16px 40px rgba(15, 23, 42, 0.20);
+  color-scheme: light;
+}
+
+/* 4. Obsidian OLED */
+.vjp-root[data-vjp-theme="obsidian-oled"] {
+  --vjp-bg: #000000;
+  --vjp-panel: #090b10;
+  --vjp-panel-2: #11151f;
+  --vjp-panel-3: #181e2c;
+  --vjp-border: #1b202c;
+  --vjp-border-strong: #273042;
+  --vjp-grid: #11151f;
+  --vjp-ring-track: #11151f;
+  --vjp-cal-empty: #040508;
+  --vjp-chart-node-fill: #000000;
+  --vjp-pill-bg: #090b10;
+  --vjp-island-bg: rgba(9, 11, 16, 0.96);
+  color-scheme: dark;
+}
+
+/* 5. Bloomberg Amber */
+.vjp-root[data-vjp-theme="bloomberg-amber"] {
+  --vjp-bg: #0a0a0c;
+  --vjp-panel: #121216;
+  --vjp-panel-2: #19191f;
+  --vjp-panel-3: #22222a;
+  --vjp-border: #252429;
+  --vjp-border-strong: #3a362c;
+  --vjp-grid: #19181d;
+  --vjp-text: #f3e8d2;
+  --vjp-text-strong: #fffbeb;
+  --vjp-muted: #a8997a;
+  --vjp-dim: #736852;
+  --vjp-accent: #f59e0b;
+  --vjp-pos: #22c55e;
+  --vjp-neg: #ef4444;
+  --vjp-warn: #fbbf24;
+  --vjp-ring-track: #1f1e24;
+  --vjp-cal-empty: #070709;
+  --vjp-chart-node-fill: #0a0a0c;
+  --vjp-pill-bg: #121216;
+  --vjp-island-bg: rgba(18, 18, 22, 0.96);
+  color-scheme: dark;
+}
+
+/* 6. Nordic Frost */
+.vjp-root[data-vjp-theme="nordic-frost"] {
+  --vjp-bg: #1b202a;
+  --vjp-panel: #232936;
+  --vjp-panel-2: #2b3242;
+  --vjp-panel-3: #353e52;
+  --vjp-border: #323a4b;
+  --vjp-border-strong: #434e65;
+  --vjp-grid: #272e3d;
+  --vjp-text: #d8dee9;
+  --vjp-text-strong: #eceff4;
+  --vjp-muted: #93a1b8;
+  --vjp-dim: #6f7c92;
+  --vjp-accent: #88c0d0;
+  --vjp-pos: #a3be8c;
+  --vjp-neg: #bf616a;
+  --vjp-warn: #ebcb8b;
+  --vjp-ring-track: #2e3440;
+  --vjp-cal-empty: #171b24;
+  --vjp-rf-pill-bg: rgba(191, 97, 106, 0.18);
+  --vjp-rf-pill-solid: #372227;
+  --vjp-rf-pill-border: rgba(191, 97, 106, 0.42);
+  --vjp-rf-pill-text: #f3b8bd;
+  --vjp-hol-pill-bg: rgba(235, 203, 139, 0.16);
+  --vjp-hol-pill-border: rgba(235, 203, 139, 0.38);
+  --vjp-hol-pill-text: #f5dfb2;
+  --vjp-chart-node-fill: #1b202a;
+  --vjp-pill-bg: #232936;
+  --vjp-exit-win-bg: #24332a;
+  --vjp-exit-loss-bg: #362226;
+  --vjp-island-bg: rgba(35, 41, 54, 0.96);
+  color-scheme: dark;
+}
+
+/* 7. Paper Light */
+.vjp-root[data-vjp-theme="paper-light"] {
+  --vjp-bg: #f7f6f2;
+  --vjp-panel: #ffffff;
+  --vjp-panel-2: #f1efe9;
+  --vjp-panel-3: #e7e4dc;
+  --vjp-border: #e5e7eb;
+  --vjp-border-strong: #cbd5e1;
+  --vjp-grid: #ebe9e2;
+  --vjp-text: #1f2937;
+  --vjp-text-strong: #111827;
+  --vjp-muted: #4b5563;
+  --vjp-dim: #6b7280;
+  --vjp-accent: #2563eb;
+  --vjp-pos: #059669;
+  --vjp-neg: #dc2626;
+  --vjp-warn: #d97706;
+  --vjp-ring-track: #e5e7eb;
+  --vjp-cal-empty: #eeece6;
+  --vjp-rf-pill-bg: #fee2e2;
+  --vjp-rf-pill-solid: #fee2e2;
+  --vjp-rf-pill-border: #fca5a5;
+  --vjp-rf-pill-text: #991b1b;
+  --vjp-hol-pill-bg: #fef3c7;
+  --vjp-hol-pill-border: #fcd34d;
+  --vjp-hol-pill-text: #92400e;
+  --vjp-zone-pos: rgba(5, 150, 105, 0.09);
+  --vjp-zone-neg: rgba(220, 38, 38, 0.09);
+  --vjp-chart-node-fill: #ffffff;
+  --vjp-pill-bg: #ffffff;
+  --vjp-exit-win-bg: #dcfce7;
+  --vjp-exit-win-text: #14532d;
+  --vjp-exit-loss-bg: #fee2e2;
+  --vjp-exit-loss-text: #7f1d1d;
+  --vjp-island-bg: rgba(255, 255, 255, 0.94);
+  --vjp-island-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  --vjp-dialog-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+  --vjp-backdrop: rgba(15, 23, 42, 0.35);
+  --vjp-popover-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+  color-scheme: light;
+}
+
+/* 8. Emerald Quant */
+.vjp-root[data-vjp-theme="emerald-quant"] {
+  --vjp-bg: #07110d;
+  --vjp-panel: #0b1914;
+  --vjp-panel-2: #10241c;
+  --vjp-panel-3: #163126;
+  --vjp-border: #163529;
+  --vjp-border-strong: #214d3b;
+  --vjp-grid: #0f241c;
+  --vjp-text: #d1fae5;
+  --vjp-text-strong: #ecfdf5;
+  --vjp-muted: #6ee7b7;
+  --vjp-dim: #34d399;
+  --vjp-accent: #10b981;
+  --vjp-pos: #34d399;
+  --vjp-neg: #f87171;
+  --vjp-warn: #fbbf24;
+  --vjp-ring-track: #10241c;
+  --vjp-cal-empty: #050c09;
+  --vjp-chart-node-fill: #07110d;
+  --vjp-pill-bg: #0b1914;
+  --vjp-island-bg: rgba(11, 25, 20, 0.96);
+  color-scheme: dark;
 }
 
 .vjp-sr-only {
@@ -55,11 +314,12 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 2147483000;
-  background: rgba(16, 20, 28, 0.96);
-  backdrop-filter: blur(10px);
+  background: var(--vjp-island-bg);
+  backdrop-filter: var(--vjp-island-blur);
+  -webkit-backdrop-filter: var(--vjp-island-blur);
   border: 1px solid var(--vjp-border-strong);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  border-radius: 8px;
+  box-shadow: var(--vjp-island-shadow);
   padding: 4px 6px 4px 10px;
   color: var(--vjp-text);
   font-size: 11.5px;
@@ -151,17 +411,68 @@
   border-color: var(--vjp-accent);
 }
 
+/* ---- Theme Swatch Dot & Dynamic Island Theme Trigger ---- */
+.vjp-swatch-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  background: var(--sw-bg, #0b0e14);
+  border: 1.5px solid var(--sw-bd, #2a3346);
+  box-shadow: inset 0 0 0 2px transparent;
+  position: relative;
+}
+
+.vjp-swatch-dot::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--sw-ac, #3b82f6);
+  opacity: 0.9;
+}
+
+.vjp-swatch-dot.is-glass {
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.vjp-island-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--vjp-panel-2);
+  border: 1px solid var(--vjp-border);
+  border-radius: var(--vjp-r);
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.vjp-island-theme-btn:hover {
+  background: var(--vjp-panel-3);
+  border-color: var(--vjp-accent);
+}
+
+.vjp-theme-trigger {
+  gap: 6px;
+}
+
 /* ---- Native Modal <dialog> ---- */
 dialog.vjp-dialog {
   margin: auto;
   padding: 0;
   border: 1px solid var(--vjp-border-strong);
-  border-radius: 6px;
-  background: var(--vjp-bg);
+  border-radius: 8px;
+  background: var(--vjp-dialog-bg);
+  backdrop-filter: var(--vjp-dialog-blur);
+  -webkit-backdrop-filter: var(--vjp-dialog-blur);
   color: var(--vjp-text);
   width: min(1360px, 96vw);
   max-height: 92vh;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
+  box-shadow: var(--vjp-dialog-shadow);
   overflow: hidden;
 }
 
@@ -175,8 +486,9 @@ dialog.vjp-dialog:modal {
 }
 
 dialog.vjp-dialog::backdrop {
-  background: rgba(5, 7, 11, 0.78);
-  backdrop-filter: blur(2px);
+  background: var(--vjp-backdrop);
+  backdrop-filter: var(--vjp-backdrop-blur);
+  -webkit-backdrop-filter: var(--vjp-backdrop-blur);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -281,15 +593,87 @@ dialog.vjp-dialog::backdrop {
   background: var(--vjp-panel-2);
 }
 
-/* ---- About Popover ---- */
+/* ---- Popovers (About & Theme Picker) ---- */
 .vjp-popover {
-  background: var(--vjp-panel);
+  background: var(--vjp-popover-bg);
+  backdrop-filter: var(--vjp-popover-blur);
+  -webkit-backdrop-filter: var(--vjp-popover-blur);
   color: var(--vjp-text);
   border: 1px solid var(--vjp-border-strong);
-  border-radius: 6px;
-  padding: 14px 16px;
+  border-radius: 8px;
+  padding: 12px 14px;
   max-width: 340px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  box-shadow: var(--vjp-popover-shadow);
+}
+
+.vjp-theme-popover {
+  width: 248px;
+  padding: 10px 10px 8px;
+}
+
+.vjp-theme-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.vjp-theme-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--vjp-text);
+  border: 1px solid transparent;
+  border-radius: var(--vjp-r);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 90ms ease, border-color 90ms ease;
+}
+
+.vjp-theme-opt:hover {
+  background: var(--vjp-panel-2);
+  border-color: var(--vjp-border);
+}
+
+.vjp-theme-opt.is-active {
+  background: var(--vjp-panel-2);
+  border-color: var(--vjp-accent);
+  color: var(--vjp-text-strong);
+  font-weight: 600;
+}
+
+.vjp-theme-opt-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vjp-theme-check {
+  color: var(--vjp-accent);
+  flex-shrink: 0;
+}
+
+@supports (position-area: block-end) {
+  [popover].anchored-overlay {
+    inset: auto;
+    margin: 6px 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-end) {
+  [popover].anchored-overlay {
+    position: fixed;
+    inset: 48px 16px auto auto;
+    margin: 0;
+  }
 }
 
 .vjp-popover-title {
@@ -345,6 +729,7 @@ dialog.vjp-dialog::backdrop {
   min-block-size: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  scrollbar-color: var(--vjp-border-strong) transparent;
   display: flex;
   flex-direction: column;
 }
@@ -566,7 +951,7 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-cal-cell.is-empty {
-  background: #080a0f;
+  background: var(--vjp-cal-empty);
   cursor: default;
 }
 
@@ -611,15 +996,15 @@ dialog.vjp-dialog::backdrop {
 }
 
 .vjp-cal-badge.is-rf {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: var(--vjp-rf-pill-bg);
+  color: var(--vjp-rf-pill-text);
+  border: 1px solid var(--vjp-rf-pill-border);
 }
 
 .vjp-cal-badge.is-holiday {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fcd34d;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--vjp-hol-pill-bg);
+  color: var(--vjp-hol-pill-text);
+  border: 1px solid var(--vjp-hol-pill-border);
 }
 
 .vjp-cal-pnl {
@@ -793,6 +1178,7 @@ dialog.vjp-dialog::backdrop {
   overflow-x: auto;
   max-height: 235px;
   overflow-y: auto;
+  scrollbar-color: var(--vjp-border-strong) transparent;
 }
 
 .vjp-table {
@@ -805,7 +1191,7 @@ dialog.vjp-dialog::backdrop {
 .vjp-table th {
   position: sticky;
   top: 0;
-  background: var(--vjp-panel);
+  background: var(--vjp-table-th-bg);
   color: var(--vjp-muted);
   font-weight: 600;
   font-size: 10px;

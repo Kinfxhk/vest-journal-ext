@@ -29,6 +29,23 @@
 
 ![Click-a-Trade Candlestick Replay](docs/screenshots/03-trade-replay-line.png)
 
+### 4. Multi-Theme System & macOS-Style Liquid Glass (8 Curated Themes)
+> 支援 8 款高對比終端與液態玻璃主題（點擊動態島或日誌右上角主題按鈕即時切換，自動儲存於本地）：
+>
+> Includes 8 curated terminal and Liquid Glass themes (switchable from both the Dynamic Island and the Journal header, persisted locally):
+> - `terminal-slate` — 終端暗灰 / Terminal Slate (Default)
+> - `liquid-glass` — 液態玻璃 (深色) / Liquid Glass (Dark) (`backdrop-filter: blur(28px) saturate(185%)`)
+> - `liquid-glass-light` — 液態玻璃 (淺色) / Liquid Glass (Light)
+> - `obsidian-oled` — 極黑 OLED / Obsidian OLED
+> - `bloomberg-amber` — 經典琥珀終端 / Bloomberg Amber
+> - `nordic-frost` — 北歐冷霜 / Nordic Frost
+> - `paper-light` — 紙質淺色 / Paper Light
+> - `emerald-quant` — 量化翠綠 / Emerald Quant
+
+![Liquid Glass Dark over Live Vest Markets](docs/screenshots/04-liquid-glass-live.png)
+
+![Liquid Glass Light & 8-Theme Selector](docs/screenshots/05-liquid-glass-light-themes.png)
+
 ---
 
 ## 安裝與使用教學 / Installation & Usage

@@ -15,7 +15,14 @@ function escapeHtml(s) {
 /**
  * Render a single crisp SVG Donut Ring % card.
  */
-export function renderDonutRing({ label, percent, centerText, subText, strokeColor = '#10b981', trackColor = '#161b26' }) {
+export function renderDonutRing({
+  label,
+  percent,
+  centerText,
+  subText,
+  strokeColor = 'var(--vjp-pos, #10b981)',
+  trackColor = 'var(--vjp-ring-track, #161b26)',
+}) {
   const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
   const r = 21;
   const c = 2 * Math.PI * r;
@@ -30,7 +37,7 @@ export function renderDonutRing({ label, percent, centerText, subText, strokeCol
           stroke-linecap="round"
           stroke-dasharray="${dash} ${gap}"
           transform="rotate(-90 26 26)" />
-        <text x="26" y="29.5" text-anchor="middle" fill="#f1f5f9" font-size="11" font-weight="600"
+        <text x="26" y="29.5" text-anchor="middle" fill="var(--vjp-text-strong, #f1f5f9)" font-size="11" font-weight="600"
           font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${escapeHtml(centerText)}</text>
       </svg>
       <div class="vjp-ring-meta">
@@ -55,7 +62,7 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
     percent: stats.winRate,
     centerText: `${stats.winRate.toFixed(0)}%`,
     subText: `${stats.wins}W / ${stats.losses}L (${stats.total})`,
-    strokeColor: stats.winRate >= 50 ? '#10b981' : '#f59e0b',
+    strokeColor: stats.winRate >= 50 ? 'var(--vjp-pos, #10b981)' : 'var(--vjp-warn, #f59e0b)',
   });
 
   const longRing = renderDonutRing({
@@ -63,7 +70,7 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
     percent: stats.longWinRate,
     centerText: `${stats.longWinRate.toFixed(0)}%`,
     subText: `${stats.longWins}/${stats.longTotal} LONG`,
-    strokeColor: '#3b82f6',
+    strokeColor: 'var(--vjp-accent, #3b82f6)',
   });
 
   const shortRing = renderDonutRing({
@@ -71,7 +78,7 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
     percent: stats.shortWinRate,
     centerText: `${stats.shortWinRate.toFixed(0)}%`,
     subText: `${stats.shortWins}/${stats.shortTotal} SHORT`,
-    strokeColor: '#7c879b',
+    strokeColor: 'var(--vjp-muted, #7c879b)',
   });
 
   // Profit factor visual ring: ratio of avgWin / (avgWin + avgLoss)
@@ -82,7 +89,7 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
     percent: avgRatioPct,
     centerText: stats.profitFactor.toFixed(2),
     subText: `+$${stats.avgWin.toFixed(0)} / -$${stats.avgLoss.toFixed(0)}`,
-    strokeColor: stats.profitFactor >= 1.5 ? '#10b981' : stats.profitFactor >= 1.0 ? '#f59e0b' : '#ef4444',
+    strokeColor: stats.profitFactor >= 1.5 ? 'var(--vjp-pos, #10b981)' : stats.profitFactor >= 1.0 ? 'var(--vjp-warn, #f59e0b)' : 'var(--vjp-neg, #ef4444)',
   });
 
   const maxAbsSym = Math.max(1, ...stats.symbolBreakdown.map((s) => Math.abs(s.netPnl)));

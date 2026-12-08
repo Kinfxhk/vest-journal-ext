@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ABOUT_CREDITS } from '../src/shared/constants.js';
+import { ABOUT_CREDITS, DEFAULT_THEME, STORAGE_KEYS } from '../src/shared/constants.js';
 import { t } from '../src/shared/i18n.js';
+import { getThemeLabel, normalizeThemeId, THEME_IDS, THEMES } from '../src/shared/themes.js';
 import {
   formatCountdownCompact,
   getHolidayForDate,
@@ -156,6 +157,54 @@ test('compliance: manifest & page bridge are 100% read-only with minimal permiss
   assert.deepEqual(manifest.permissions, ['storage']);
   const bridge = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
   assert.equal(/['"](POST|PUT|DELETE)['"]/.test(bridge), false);
+});
+
+test('themes: 8 curated themes with bilingual labels, zero emojis, CSS tokens & persistence key', () => {
+  const expectedIds = [
+    'terminal-slate',
+    'liquid-glass',
+    'liquid-glass-light',
+    'obsidian-oled',
+    'bloomberg-amber',
+    'nordic-frost',
+    'paper-light',
+    'emerald-quant',
+  ];
+  assert.deepEqual(THEME_IDS, expectedIds);
+  assert.equal(THEMES.length, 8);
+  assert.equal(DEFAULT_THEME, 'terminal-slate');
+  assert.equal(STORAGE_KEYS.theme, 'vjp_theme');
+  assert.equal(normalizeThemeId('liquid-glass'), 'liquid-glass');
+  assert.equal(normalizeThemeId('unknown-theme'), 'terminal-slate');
+
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const css = readFileSync(join(ROOT, 'src/ui/styles.css'), 'utf8');
+  for (const th of THEMES) {
+    const zh = getThemeLabel(th.id, 'zh-HK');
+    const en = getThemeLabel(th.id, 'en');
+    assert.ok(zh.length > 0 && en.length > 0);
+    assert.equal(emojiRe.test(zh), false, `emoji in zh label for ${th.id}`);
+    assert.equal(emojiRe.test(en), false, `emoji in en label for ${th.id}`);
+    assert.ok(css.includes(`[data-vjp-theme="${th.id}"]`), `missing CSS theme rule for ${th.id}`);
+  }
+  assert.ok(css.includes('backdrop-filter: var(--vjp-dialog-blur)'));
+  assert.ok(css.includes('blur(28px) saturate(185%)'));
+
+  // Verify SVG charts & replay use theme CSS custom properties
+  const svg = renderCandlestickReplaySvg(DEMO_TRADES[0], { locale: 'zh-HK' });
+  assert.ok(svg.includes('var(--vjp-grid'), 'replay SVG grid must use CSS var');
+  assert.ok(svg.includes('var(--vjp-muted'), 'replay SVG labels must use CSS var');
+  const ring = renderDonutRing({ label: 'Win', percent: 70, centerText: '70%', subText: '7/10' });
+  assert.ok(ring.includes('var(--vjp-text-strong'), 'donut ring text must use CSS var');
+
+  // Verify Dynamic Island includes theme picker trigger
+  const stats = computeJournalStats(DEMO_TRADES, DEMO_REFERENCE_DATE);
+  const island = renderDynamicIslandHtml({ stats, locale: 'zh-HK', nowMs: DEMO_REFERENCE_NOW_MS, theme: 'liquid-glass' });
+  assert.ok(island.includes('vjp-island-theme-popover') && island.includes('is-glass'));
+
+  // Verify persistence helpers exist in vest-readonly-client.js
+  const clientSrc = readFileSync(join(ROOT, 'src/content/vest-readonly-client.js'), 'utf8');
+  assert.ok(clientSrc.includes('saveLocalTheme') && clientSrc.includes('STORAGE_KEYS.theme'));
 });
 
 console.log(`\nAll ${passed} tests passed (100%).`);

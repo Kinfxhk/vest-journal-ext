@@ -1,8 +1,9 @@
 // Isolated-world read-only storage & bridge client for Vest Journal Pro.
 // Zero telemetry, zero order execution, zero token persistence.
 
-import { DEFAULT_LOCALE, STORAGE_KEYS } from '../shared/constants.js';
+import { DEFAULT_LOCALE, DEFAULT_THEME, STORAGE_KEYS } from '../shared/constants.js';
 import { toHktDateStr } from '../shared/journal-math.js';
+import { normalizeThemeId } from '../shared/themes.js';
 
 let bridgeNonce = null;
 let bridgeInjected = false;
@@ -132,18 +133,20 @@ export async function loadLocalJournalState() {
   try {
     const res = await chrome.storage.local.get([
       STORAGE_KEYS.locale,
+      STORAGE_KEYS.theme,
       STORAGE_KEYS.notes,
       STORAGE_KEYS.cachedTrades,
     ]);
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
+      theme: normalizeThemeId(res[STORAGE_KEYS.theme] || DEFAULT_THEME),
       notesMap: res[STORAGE_KEYS.notes] || {},
       cachedTrades: Array.isArray(res[STORAGE_KEYS.cachedTrades])
         ? normalizeVestPayload(res[STORAGE_KEYS.cachedTrades])
         : [],
     };
   } catch {
-    return { locale: DEFAULT_LOCALE, notesMap: {}, cachedTrades: [] };
+    return { locale: DEFAULT_LOCALE, theme: DEFAULT_THEME, notesMap: {}, cachedTrades: [] };
   }
 }
 
@@ -160,6 +163,14 @@ export async function saveLocalNote(tradeId, entry) {
 export async function saveLocalLocale(locale) {
   try {
     await chrome.storage.local.set({ [STORAGE_KEYS.locale]: locale });
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveLocalTheme(themeId) {
+  try {
+    await chrome.storage.local.set({ [STORAGE_KEYS.theme]: normalizeThemeId(themeId) });
   } catch {
     // ignore
   }

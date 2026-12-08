@@ -9,6 +9,7 @@ import {
   requestLiveChartHighlight,
   saveLocalLocale,
   saveLocalNote,
+  saveLocalTheme,
 } from './vest-readonly-client.js';
 
 (async () => {
@@ -23,12 +24,14 @@ import {
     trades: initialTrades,
     notesMap: saved.notesMap,
     locale: saved.locale,
+    theme: saved.theme,
     isDemo: !hasLiveCache,
     nowMs: hasLiveCache ? Date.now() : DEMO_REFERENCE_NOW_MS,
     referenceDate: hasLiveCache ? null : DEMO_REFERENCE_DATE,
     openOnMount: false,
     onSaveNote: saveLocalNote,
     onLocaleChange: saveLocalLocale,
+    onThemeChange: saveLocalTheme,
     onTradeSelect: (trade) => requestLiveChartHighlight(trade),
   });
 

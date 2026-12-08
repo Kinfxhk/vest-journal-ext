@@ -1,8 +1,9 @@
 // Unified Vest Journal Pro UI Controller (Dynamic Island + Native <dialog> Workstation).
 // Shared identically by both the Chrome MV3 Content Script and the Standalone Interactive Demo.
 
-import { ABOUT_CREDITS, DEFAULT_LOCALE, EXT_VERSION } from '../shared/constants.js';
+import { ABOUT_CREDITS, DEFAULT_LOCALE, DEFAULT_THEME, EXT_VERSION } from '../shared/constants.js';
 import { t } from '../shared/i18n.js';
+import { getThemeMeta, normalizeThemeId, THEMES } from '../shared/themes.js';
 import {
   computeJournalStats,
   filterTrades,
@@ -25,23 +26,53 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
+function renderThemePopoverHtml(popoverId, activeThemeId, locale) {
+  const activeId = normalizeThemeId(activeThemeId);
+  const items = THEMES.map((th) => {
+    const isActive = th.id === activeId;
+    const label = locale === 'en' ? th.name_en : th.name_zh;
+    return `
+      <button type="button" class="vjp-theme-opt ${isActive ? 'is-active' : ''}" data-select-theme="${escapeHtml(th.id)}" aria-pressed="${isActive ? 'true' : 'false'}">
+        <span class="vjp-swatch-dot ${th.glass ? 'is-glass' : ''}" style="--sw-bg:${th.swatchBg};--sw-ac:${th.swatchAccent};--sw-bd:${th.swatchBorder};" aria-hidden="true"></span>
+        <span class="vjp-theme-opt-label">${escapeHtml(label)}</span>
+        ${
+          isActive
+            ? '<svg class="vjp-theme-check" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5L12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+            : ''
+        }
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div id="${escapeHtml(popoverId)}" popover="auto" class="vjp-popover vjp-theme-popover anchored-overlay">
+      <div class="vjp-popover-title">${escapeHtml(t(locale, 'themeTitle'))}</div>
+      <p class="vjp-popover-desc">${escapeHtml(t(locale, 'themeSubtitle'))}</p>
+      <div class="vjp-theme-list">${items}</div>
+    </div>
+  `;
+}
+
 export function mountVestJournalApp({
   root = document.body,
   trades = [],
   notesMap = {},
   locale = DEFAULT_LOCALE,
+  theme = DEFAULT_THEME,
   isDemo = false,
   nowMs = Date.now(),
   referenceDate = null,
   openOnMount = false,
   onSaveNote = async () => {},
   onLocaleChange = async () => {},
+  onThemeChange = async () => {},
   onTradeSelect = async () => ({ liveSynced: false }),
 } = {}) {
   const state = {
     trades: [...trades],
     notesMap: { ...notesMap },
     locale: locale === 'en' ? 'en' : 'zh-HK',
+    theme: normalizeThemeId(theme),
     isDemo,
     nowMs,
     referenceDate,
@@ -63,11 +94,15 @@ export function mountVestJournalApp({
   const host = document.createElement('div');
   host.className = 'vjp-root';
   host.dataset.vjpUi = '1';
+  host.dataset.vjpTheme = state.theme;
 
   const islandEl = document.createElement('div');
   islandEl.className = 'vjp-island';
   islandEl.setAttribute('role', 'region');
   islandEl.setAttribute('aria-label', 'Vest Journal Pro Dynamic Island');
+
+  const islandPopoverHost = document.createElement('div');
+  islandPopoverHost.className = 'vjp-island-popover-host';
 
   const dialog = document.createElement('dialog');
   dialog.className = 'vjp-dialog';
@@ -75,7 +110,7 @@ export function mountVestJournalApp({
   dialog.setAttribute('aria-labelledby', 'vjp-dialog-title');
   dialog.setAttribute('closedby', 'any');
 
-  host.append(islandEl, dialog);
+  host.append(islandEl, islandPopoverHost, dialog);
   root.append(host);
 
   // Fallback light-dismiss for browsers without native dialog closedby="any"
@@ -109,7 +144,9 @@ export function mountVestJournalApp({
       locale: state.locale,
       nowMs: state.nowMs,
       isDemo: state.isDemo,
+      theme: state.theme,
     });
+    islandPopoverHost.innerHTML = renderThemePopoverHtml('vjp-island-theme-popover', state.theme, state.locale);
   }
 
   function renderReplaySection(selectedTrade) {
@@ -166,26 +203,35 @@ export function mountVestJournalApp({
     const filtered = filterTrades(state.trades, state.filters, state.notesMap);
     const selectedTrade = getSelectedTrade(filtered);
 
+    const activeTheme = getThemeMeta(state.theme);
+    const activeThemeLabel = state.locale === 'en' ? activeTheme.name_en : activeTheme.name_zh;
+
     dialog.innerHTML = `
       <div class="vjp-shell">
         <header class="vjp-toolbar">
           <div class="vjp-toolbar-left">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="1" y="1" width="14" height="14" rx="2.5" stroke="#2a3346" stroke-width="1.3"/>
-              <path d="M3.5 11L6.8 7.5L9.5 9.4L12.5 4.8" stroke="#10b981" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="1" y="1" width="14" height="14" rx="2.5" stroke="var(--vjp-border-strong, #2a3346)" stroke-width="1.3"/>
+              <path d="M3.5 11L6.8 7.5L9.5 9.4L12.5 4.8" stroke="var(--vjp-pos, #10b981)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <h1 id="vjp-dialog-title" class="vjp-title">${escapeHtml(t(state.locale, 'appTitle'))}</h1>
             <span class="vjp-badge is-ro">${escapeHtml(t(state.locale, 'readOnlyBadge'))}</span>
             <span class="vjp-badge ${state.isDemo ? 'is-demo' : 'is-live'}">${escapeHtml(state.isDemo ? t(state.locale, 'demoBadge') : t(state.locale, 'liveBadge'))}</span>
           </div>
           <div class="vjp-toolbar-right">
+            <button type="button" class="vjp-btn-ghost vjp-theme-trigger" popovertarget="vjp-dialog-theme-popover" title="${escapeHtml(t(state.locale, 'themeBtn'))}">
+              <span class="vjp-swatch-dot ${activeTheme.glass ? 'is-glass' : ''}" style="--sw-bg:${activeTheme.swatchBg};--sw-ac:${activeTheme.swatchAccent};--sw-bd:${activeTheme.swatchBorder};" aria-hidden="true"></span>
+              <span>${escapeHtml(activeThemeLabel)}</span>
+            </button>
             <button type="button" class="vjp-btn-ghost" data-toggle-locale>${state.locale === 'zh-HK' ? 'EN' : '繁中'}</button>
             <button type="button" class="vjp-btn-ghost" popovertarget="vjp-about-popover">${escapeHtml(t(state.locale, 'about'))}</button>
             <button type="button" class="vjp-btn-close" data-close-dialog aria-label="${escapeHtml(t(state.locale, 'close'))}">&times;</button>
           </div>
         </header>
 
-        <div id="vjp-about-popover" popover class="vjp-popover">
+        ${renderThemePopoverHtml('vjp-dialog-theme-popover', state.theme, state.locale)}
+
+        <div id="vjp-about-popover" popover="auto" class="vjp-popover anchored-overlay">
           <div class="vjp-popover-title">${escapeHtml(t(state.locale, 'aboutTitle'))} v${EXT_VERSION}</div>
           <p class="vjp-popover-desc">${escapeHtml(t(state.locale, 'aboutDesc'))}</p>
           <div class="vjp-popover-meta">${escapeHtml(ABOUT_CREDITS.license)} · ${escapeHtml(ABOUT_CREDITS.author)}</div>
@@ -240,6 +286,13 @@ export function mountVestJournalApp({
     }
   }
 
+  async function applyTheme(nextThemeId) {
+    state.theme = normalizeThemeId(nextThemeId);
+    host.dataset.vjpTheme = state.theme;
+    await onThemeChange(state.theme);
+    renderAll();
+  }
+
   // Event delegation on Dynamic Island
   islandEl.addEventListener('click', (e) => {
     if (e.target.closest('[data-vjp-expand]')) {
@@ -247,10 +300,31 @@ export function mountVestJournalApp({
     }
   });
 
+  // Event delegation on Island Theme Popover
+  islandPopoverHost.addEventListener('click', async (e) => {
+    const themeOpt = e.target.closest('[data-select-theme]');
+    if (!themeOpt) return;
+    const pop = islandPopoverHost.querySelector('[popover]');
+    if (pop && typeof pop.hidePopover === 'function') {
+      try { pop.hidePopover(); } catch { /* ignore */ }
+    }
+    await applyTheme(themeOpt.dataset.selectTheme);
+  });
+
   // Event delegation inside Dialog
   dialog.addEventListener('click', async (e) => {
     if (e.target.closest('[data-close-dialog]')) {
       closeJournal();
+      return;
+    }
+
+    const themeOpt = e.target.closest('[data-select-theme]');
+    if (themeOpt) {
+      const pop = dialog.querySelector('#vjp-dialog-theme-popover');
+      if (pop && typeof pop.hidePopover === 'function') {
+        try { pop.hidePopover(); } catch { /* ignore */ }
+      }
+      await applyTheme(themeOpt.dataset.selectTheme);
       return;
     }
 
@@ -392,6 +466,11 @@ export function mountVestJournalApp({
       state.trades = [...nextTrades];
       state.isDemo = nextDemo;
       if (!state.selectedTradeId && state.trades[0]) state.selectedTradeId = state.trades[0].id;
+      renderAll();
+    },
+    setTheme(nextThemeId) {
+      state.theme = normalizeThemeId(nextThemeId);
+      host.dataset.vjpTheme = state.theme;
       renderAll();
     },
     tick(nextNowMs = Date.now()) {

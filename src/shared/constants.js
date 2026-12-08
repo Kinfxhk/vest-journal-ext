@@ -4,9 +4,11 @@
 export const EXT_NAME = 'Vest Journal Pro';
 export const EXT_VERSION = '1.0.0';
 export const DEFAULT_LOCALE = 'zh-HK';
+export const DEFAULT_THEME = 'terminal-slate';
 
 export const STORAGE_KEYS = Object.freeze({
   locale: 'vjp_locale',
+  theme: 'vjp_theme',
   notes: 'vjp_trade_notes', // { [tradeId]: { note: string, tags: string[], updatedAt: number } }
   cachedTrades: 'vjp_cached_trades',
   islandCollapsed: 'vjp_island_collapsed',
