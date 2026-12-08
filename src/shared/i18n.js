@@ -83,7 +83,7 @@ const DICT = {
     emptyNoTradesHint: '前往 Vest「持倉歷史 / 成交紀錄」分頁載入一次，日誌會自動接手你的真實交易。',
     syncedToast: '已接手 {n} 筆真實成交',
     chartReset: '還原',
-    chartHint: '滾輪上下 · Shift+滾輪左右 · Cmd/雙指縮放 · 拖曳平移 · 雙擊還原',
+    chartHint: '滾輪縮放 · Shift+滾輪左右平移 · 拖曳平移 · 雙擊還原',
     weekdays: ['日', '一', '二', '三', '四', '五', '六'],
   },
   en: {
@@ -163,7 +163,7 @@ const DICT = {
     emptyNoTradesHint: 'Open the Vest positions / fills history tab once — the journal picks your real trades up automatically.',
     syncedToast: 'Captured {n} real trades',
     chartReset: 'Reset',
-    chartHint: 'Wheel = pan up/down · Shift+Wheel = pan time · Cmd/pinch = zoom · Drag = pan · Double-click = reset',
+    chartHint: 'Wheel = zoom in/out · Shift+Wheel = pan time · Drag = pan · Double-click = reset',
     weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   },
 };

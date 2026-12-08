@@ -448,23 +448,22 @@ export function mountVestJournalApp({
       const total = getReplayBarCount(trade);
       const { x } = svgPoint(stage, e);
       const plotW = 840 - REPLAY_PAD.left - REPLAY_PAD.right;
-      const isZoom = e.ctrlKey || e.metaKey || e.altKey;
+      // TradingView-style: plain wheel = zoom in / zoom out around the cursor.
+      // Shift-wheel (or a horizontal two-finger swipe) pans the time axis;
+      // dragging pans both axes.
+      const panModifier = e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+      const horizontalSwipe = !panModifier && !e.ctrlKey && !e.metaKey && !e.altKey && Math.abs(e.deltaX) > Math.abs(e.deltaY);
 
-      if (isZoom) {
-        // Pinch / Cmd-wheel / Alt-wheel: zoom the time axis around the cursor.
+      if (panModifier || horizontalSwipe) {
+        const delta = horizontalSwipe ? e.deltaX : e.deltaY;
+        v.start += (delta / 100) * Math.max(1, v.count / 10);
+      } else {
         const ratio = Math.max(0, Math.min(1, (x - REPLAY_PAD.left) / plotW));
         const anchorIdx = v.start + ratio * v.count;
         const factor = Math.exp(e.deltaY * 0.0018);
-        const nextCount = Math.max(Math.min(10, total), Math.min(total, v.count * factor));
+        const nextCount = Math.max(Math.min(6, total), Math.min(total, v.count * factor));
         v.count = nextCount;
         v.start = anchorIdx - ratio * nextCount;
-      } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-        // Shift-wheel or two-finger horizontal: pan the time axis.
-        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-        v.start += (delta / 100) * Math.max(1, v.count / 10);
-      } else {
-        // Plain wheel: pan the price axis (chart slides vertically).
-        v.yPan -= (e.deltaY / 340) * 0.22;
       }
 
       clampChartView(v, total);
