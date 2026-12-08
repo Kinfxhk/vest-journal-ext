@@ -6,10 +6,6 @@
   "description": "100% read-only Vest Markets trade journal: Dynamic Island stats, circular win-rate rings, holiday/Red-Folder PnL calendar, and click-to-replay chart markers.",
   "minimum_chrome_version": "114",
   "permissions": ["storage"],
-  "host_permissions": [
-    "https://next.vestmarkets.com/*",
-    "https://api-gateway.hz.vestmarkets.com/*"
-  ],
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
@@ -25,12 +21,12 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "src/content/vest-page-bridge.js",
         "src/content/*.js",
         "src/shared/*.js",
         "src/ui/*.js"
       ],
-      "matches": ["https://next.vestmarkets.com/*"]
+      "matches": ["https://next.vestmarkets.com/*"],
+      "use_dynamic_url": true
     }
   ],
   "action": {

@@ -8,6 +8,8 @@
 
   const scriptEl = document.currentScript;
   const nonce = scriptEl?.dataset?.vjpNonce || '';
+  if (scriptEl) scriptEl.removeAttribute('data-vjp-nonce');
+  if (!nonce) return;
   const vjpShapes = [];
 
   function emitToContent(type, data) {
@@ -143,17 +145,22 @@
     window.fetch = async function vjpObservedFetch(input, init) {
       const res = await origFetch.apply(this, arguments);
       try {
-        const url = typeof input === 'string' ? input : input?.url || '';
-        const method = (init?.method || 'GET').toUpperCase();
-        if (
-          method === 'GET' &&
-          url.includes('api-gateway.hz.vestmarkets.com') &&
-          (url.includes('/positions') || url.includes('/fills') || url.includes('/history'))
-        ) {
-          const clone = res.clone();
-          clone.json().then((payload) => {
-            emitToContent('vest-readonly-data', { url, payload });
-          }).catch(() => {});
+        const rawUrl = typeof input === 'string' ? input : input?.url || '';
+        const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
+        if (method === 'GET' && res.ok && rawUrl) {
+          const parsed = new URL(rawUrl, location.origin);
+          if (
+            parsed.protocol === 'https:' &&
+            parsed.hostname === 'api-gateway.hz.vestmarkets.com' &&
+            (parsed.pathname.includes('/positions') ||
+              parsed.pathname.includes('/fills') ||
+              parsed.pathname.includes('/history'))
+          ) {
+            const clone = res.clone();
+            clone.json().then((payload) => {
+              emitToContent('vest-readonly-data', { url: parsed.pathname, payload });
+            }).catch(() => {});
+          }
         }
       } catch {
         // never interfere with Vest fetch
@@ -169,7 +176,7 @@
     } catch {
       return;
     }
-    if (!msg || msg.nonce !== nonce) return;
+    if (!nonce || !msg || msg.nonce !== nonce) return;
     if (msg.type === 'highlight-trade') {
       const result = await highlightTradeOnTvChart(msg.data);
       emitToContent('highlight-result', { requestId: msg.requestId, ...result });

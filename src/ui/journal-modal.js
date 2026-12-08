@@ -149,7 +149,7 @@ export function mountVestJournalApp({
           <span><strong>${escapeHtml(t(state.locale, 'replayHold'))}:</strong> <em class="vjp-mono">${escapeHtml(formatHoldDuration(selectedTrade.entryTime, selectedTrade.exitTime))}</em></span>
         </div>
         <div class="vjp-replay-canvas">
-          ${renderCandlestickReplaySvg(selectedTrade, { width: 760, height: 250, locale: state.locale })}
+          ${renderCandlestickReplaySvg(selectedTrade, { width: 840, height: 340, locale: state.locale })}
         </div>
         <form class="vjp-note-editor" data-note-form="${escapeHtml(selectedTrade.id)}">
           <input type="text" class="vjp-note-input" name="note" value="${escapeHtml(noteVal)}" placeholder="${escapeHtml(t(state.locale, 'notePlaceholder'))}" aria-label="${escapeHtml(t(state.locale, 'colNotes'))}" />

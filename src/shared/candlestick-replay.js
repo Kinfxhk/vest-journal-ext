@@ -18,13 +18,13 @@ function escapeXml(s) {
 }
 
 /** Build an SVG string for the selected trade's Candlestick Replay chart. */
-export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, locale = 'zh-HK' } = {}) {
+export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, locale = 'zh-HK' } = {}) {
   if (!trade) return '';
 
   const { candles, entryBarIndex, exitBarIndex } = generateTradeCandles(trade);
-  const pad = { top: 28, right: 74, bottom: 26, left: 16 };
+  const pad = { top: 38, right: 88, bottom: 34, left: 32 };
   const plotW = Math.max(200, width - pad.left - pad.right);
-  const plotH = Math.max(120, height - pad.top - pad.bottom);
+  const plotH = Math.max(160, height - pad.top - pad.bottom);
 
   let minP = Infinity;
   let maxP = -Infinity;
@@ -35,8 +35,8 @@ export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, l
   minP = Math.min(minP, trade.entryPrice, trade.exitPrice);
   maxP = Math.max(maxP, trade.entryPrice, trade.exitPrice);
   const span = Math.max(1e-6, maxP - minP);
-  minP -= span * 0.14;
-  maxP += span * 0.16;
+  minP -= span * 0.2;
+  maxP += span * 0.22;
 
   const xForIdx = (i) => pad.left + ((i + 0.5) / candles.length) * plotW;
   const yForPrice = (p) => pad.top + ((maxP - p) / (maxP - minP)) * plotH;
@@ -49,17 +49,17 @@ export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, l
 
   const parts = [];
   parts.push(
-    `<svg class="vjp-replay-svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%" role="img" aria-label="${escapeXml(trade.symbol)} ${escapeXml(trade.side)} replay">`
+    `<svg class="vjp-replay-svg" viewBox="0 0 ${width} ${height}" width="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeXml(trade.symbol)} ${escapeXml(trade.side)} replay">`
   );
 
   // Grid lines + right price axis labels
-  const gridRows = 4;
+  const gridRows = 5;
   for (let r = 0; r <= gridRows; r += 1) {
     const p = minP + ((maxP - minP) * r) / gridRows;
     const y = yForPrice(p).toFixed(1);
     parts.push(`<line x1="${pad.left}" y1="${y}" x2="${width - pad.right}" y2="${y}" stroke="#1b2230" stroke-width="1" />`);
     parts.push(
-      `<text x="${width - pad.right + 6}" y="${Number(y) + 3}" fill="#64748b" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${escapeXml(formatPrice(p))}</text>`
+      `<text x="${width - pad.right + 10}" y="${Number(y) + 3.5}" fill="#64748b" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${escapeXml(formatPrice(p))}</text>`
     );
   }
 
@@ -88,16 +88,16 @@ export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, l
   for (const ev of rfEvents) {
     const ratio = (ev.startMs - minTime) / Math.max(1, maxTime - minTime);
     const rx = (pad.left + ratio * plotW).toFixed(1);
-    parts.push(`<line x1="${rx}" y1="${pad.top}" x2="${rx}" y2="${pad.top + plotH}" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85" />`);
+    parts.push(`<line x1="${rx}" y1="${pad.top - 6}" x2="${rx}" y2="${pad.top + plotH}" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85" />`);
     const rfLabel = `${ev.short} ${ev.time}`;
     parts.push(
-      `<rect x="${Number(rx) - 32}" y="${pad.top + 2}" width="64" height="16" rx="3" fill="#2a1215" stroke="#ef4444" stroke-width="1" />`,
-      `<text x="${rx}" y="${pad.top + 13}" text-anchor="middle" fill="#fca5a5" font-size="9.5" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(rfLabel)}</text>`
+      `<rect x="${Number(rx) - 34}" y="${pad.top - 24}" width="68" height="17" rx="3" fill="#2a1215" stroke="#ef4444" stroke-width="1" />`,
+      `<text x="${rx}" y="${pad.top - 12}" text-anchor="middle" fill="#fca5a5" font-size="9.5" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(rfLabel)}</text>`
     );
   }
 
   // Candlesticks
-  const candleW = Math.max(3, Math.min(10, (plotW / candles.length) * 0.62));
+  const candleW = Math.max(3.5, Math.min(11, (plotW / candles.length) * 0.62));
   for (let i = 0; i < candles.length; i += 1) {
     const c = candles[i];
     const cx = xForIdx(i);
@@ -112,7 +112,7 @@ export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, l
     const opacity = i < entryBarIndex || i > exitBarIndex ? '0.58' : '0.95';
 
     parts.push(
-      `<line x1="${cx.toFixed(1)}" y1="${yHigh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yLow.toFixed(1)}" stroke="${fill}" stroke-width="1.2" opacity="${opacity}" />`,
+      `<line x1="${cx.toFixed(1)}" y1="${yHigh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yLow.toFixed(1)}" stroke="${fill}" stroke-width="1.3" opacity="${opacity}" />`,
       `<rect x="${(cx - candleW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${candleW.toFixed(1)}" height="${bodyH.toFixed(1)}" fill="${fill}" rx="0.8" opacity="${opacity}" />`
     );
   }
@@ -142,20 +142,20 @@ export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, l
   const entryLabel = `${entryTag} ${formatPrice(trade.entryPrice)}`;
   const exitLabel = `${exitTag} ${formatPrice(trade.exitPrice)} (${formatSignedUsd(trade.netPnl)})`;
 
-  const entryPillW = Math.max(92, entryLabel.length * 6.5 + 14);
-  const exitPillW = Math.max(124, exitLabel.length * 6.5 + 14);
+  const entryPillW = Math.max(96, entryLabel.length * 6.5 + 16);
+  const exitPillW = Math.max(128, exitLabel.length * 6.5 + 16);
 
   const entryPillX = Math.max(pad.left, Math.min(width - pad.right - entryPillW, ex - entryPillW / 2));
-  const entryPillY = ey > pad.top + 28 ? ey - 26 : ey + 10;
+  const entryPillY = ey > pad.top + 34 ? ey - 30 : ey + 12;
 
   const exitPillX = Math.max(pad.left, Math.min(width - pad.right - exitPillW, xx - exitPillW / 2));
-  const exitPillY = xy > pad.top + 28 ? xy - 26 : xy + 10;
+  const exitPillY = xy > pad.top + 34 ? xy - 30 : xy + 12;
 
   parts.push(
-    `<rect x="${entryPillX.toFixed(1)}" y="${entryPillY.toFixed(1)}" width="${entryPillW}" height="19" rx="4" fill="#0d1b2a" stroke="${entryColor}" stroke-width="1" />`,
-    `<text x="${(entryPillX + entryPillW / 2).toFixed(1)}" y="${(entryPillY + 13).toFixed(1)}" text-anchor="middle" fill="#e0f2fe" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(entryLabel)}</text>`,
-    `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="4" fill="${isWin ? '#0d261d' : '#2a1017'}" stroke="${exitColor}" stroke-width="1" />`,
-    `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
+    `<rect x="${entryPillX.toFixed(1)}" y="${entryPillY.toFixed(1)}" width="${entryPillW}" height="20" rx="4" fill="#0d1b2a" stroke="${entryColor}" stroke-width="1" />`,
+    `<text x="${(entryPillX + entryPillW / 2).toFixed(1)}" y="${(entryPillY + 13.5).toFixed(1)}" text-anchor="middle" fill="#e0f2fe" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(entryLabel)}</text>`,
+    `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="20" rx="4" fill="${isWin ? '#0d261d' : '#2a1017'}" stroke="${exitColor}" stroke-width="1" />`,
+    `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13.5).toFixed(1)}" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
   );
 
   // Bottom time axis labels
@@ -163,11 +163,11 @@ export function renderCandlestickReplaySvg(trade, { width = 760, height = 280, l
   const seenX = [];
   for (const idx of timeIdxs) {
     const tx = xForIdx(idx);
-    if (seenX.some((px) => Math.abs(px - tx) < 76)) continue;
+    if (seenX.some((px) => Math.abs(px - tx) < 82)) continue;
     seenX.push(tx);
     const label = formatHktDateTime(candles[idx].time).slice(6); // HH:mm
     parts.push(
-      `<text x="${tx.toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="#64748b" font-size="10" font-family="ui-monospace, monospace">${escapeXml(label)}</text>`
+      `<text x="${tx.toFixed(1)}" y="${height - 10}" text-anchor="middle" fill="#64748b" font-size="10.5" font-family="ui-monospace, monospace">${escapeXml(label)}</text>`
     );
   }
 

@@ -5,6 +5,7 @@ import { DEFAULT_LOCALE, STORAGE_KEYS } from '../shared/constants.js';
 import { toHktDateStr } from '../shared/journal-math.js';
 
 let bridgeNonce = null;
+let bridgeInjected = false;
 
 function makeNonce() {
   const arr = new Uint8Array(16);
@@ -13,8 +14,8 @@ function makeNonce() {
 }
 
 export function injectReadOnlyBridge(onObservedTrades) {
-  if (document.documentElement.dataset.vjpBridge === '1') return;
-  document.documentElement.dataset.vjpBridge = '1';
+  if (bridgeInjected) return;
+  bridgeInjected = true;
   bridgeNonce = makeNonce();
 
   window.addEventListener('vjp:from-page', (e) => {
@@ -64,10 +65,19 @@ export function requestLiveChartHighlight(trade) {
       resolve({ liveSynced: Boolean(msg.data?.liveSynced) });
     }
 
+    const chartTrade = {
+      side: trade.side,
+      entryTime: trade.entryTime,
+      exitTime: trade.exitTime,
+      entryPrice: trade.entryPrice,
+      exitPrice: trade.exitPrice,
+      netPnl: trade.netPnl,
+    };
+
     window.addEventListener('vjp:from-page', onRes);
     window.dispatchEvent(
       new CustomEvent('vjp:to-page', {
-        detail: JSON.stringify({ nonce: bridgeNonce, type: 'highlight-trade', requestId, data: trade }),
+        detail: JSON.stringify({ nonce: bridgeNonce, type: 'highlight-trade', requestId, data: chartTrade }),
       })
     );
   });
@@ -75,7 +85,7 @@ export function requestLiveChartHighlight(trade) {
 
 /** Normalize Vest v3 closed positions / fills payload into Vest Journal Pro trade records. */
 export function normalizeVestPayload(payload) {
-  const arr = Array.isArray(payload)
+  const rawArr = Array.isArray(payload)
     ? payload
     : Array.isArray(payload?.positions)
       ? payload.positions
@@ -84,6 +94,7 @@ export function normalizeVestPayload(payload) {
         : Array.isArray(payload?.results)
           ? payload.results
           : [];
+  const arr = rawArr.slice(0, 500);
 
   const out = [];
   for (const item of arr) {
@@ -100,8 +111,8 @@ export function normalizeVestPayload(payload) {
     const side = sideRaw.includes('SHORT') || sideRaw === 'SELL' ? 'SHORT' : 'LONG';
 
     out.push({
-      id: String(item.id || item.positionId || `${item.symbol}-${exitTime}`),
-      symbol: String(item.symbol || 'BTC-PERP'),
+      id: String(item.id || item.positionId || `${item.symbol}-${exitTime}`).slice(0, 64),
+      symbol: String(item.symbol || 'BTC-PERP').slice(0, 24),
       side,
       entryTime: Number.isFinite(entryTime) ? entryTime : exitTime - 1800_000,
       exitTime,
@@ -127,7 +138,9 @@ export async function loadLocalJournalState() {
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
       notesMap: res[STORAGE_KEYS.notes] || {},
-      cachedTrades: Array.isArray(res[STORAGE_KEYS.cachedTrades]) ? res[STORAGE_KEYS.cachedTrades] : [],
+      cachedTrades: Array.isArray(res[STORAGE_KEYS.cachedTrades])
+        ? normalizeVestPayload(res[STORAGE_KEYS.cachedTrades])
+        : [],
     };
   } catch {
     return { locale: DEFAULT_LOCALE, notesMap: {}, cachedTrades: [] };
