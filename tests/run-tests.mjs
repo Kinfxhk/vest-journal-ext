@@ -503,6 +503,33 @@ test('v1.0.4 regression — 1-click read-only Refresh button, i18n & bridge flow
   assert.ok(bridgeSrc.includes('refreshInFlight'), 'bridge guards against concurrent refresh spam');
   assert.ok(bridgeSrc.includes("method: 'GET'"), 'bridge refresh uses explicit read-only GET');
 
+  // Security regressions (auditor P0 & P1 blockers)
+  // (a) Bridge must never capture/store/replay Authorization, Cookie, or Proxy-Authorization headers
+  assert.equal(bridgeSrc.includes('setRequestHeader'), false, 'bridge must not hook XHR setRequestHeader');
+  assert.equal(bridgeSrc.includes('extractHeaders'), false, 'bridge must not extract request headers');
+  assert.equal(/headers\s*:/i.test(bridgeSrc), false, 'bridge refresh must not attach custom headers');
+
+  // (b) Fail-closed refresh: redirect: 'error' + validate res.url with isCandidateUrl(res.url)
+  assert.ok(bridgeSrc.includes("redirect: 'error'"), "bridge refresh must pass redirect: 'error'");
+  assert.ok(bridgeSrc.includes("credentials: 'include'"), "bridge refresh must rely on browser credentials: 'include'");
+  assert.ok(bridgeSrc.includes('isCandidateUrl(res.url)'), 'bridge refresh must validate res.url before reading JSON');
+
+  // (c) Outbound vjp:from-page events must NOT echo inbound command token/nonce
+  const emitBlock = bridgeSrc.slice(
+    bridgeSrc.indexOf('function emitToContent'),
+    bridgeSrc.indexOf('function findTvChart')
+  );
+  assert.equal(emitBlock.includes('cmdToken'), false, 'emitToContent must not echo inbound cmdToken');
+  assert.equal(emitBlock.includes('nonce'), false, 'emitToContent must not echo inbound nonce');
+  assert.ok(bridgeSrc.includes('msg.token !== cmdToken'), 'inbound vjp:to-page commands must verify dedicated cmdToken');
+
+  // (d) PRIVACY.md & docs accurately reflect v1.0.4 behavior
+  const privacyMd = readFileSync(join(ROOT, 'PRIVACY.md'), 'utf8');
+  assert.ok(privacyMd.includes('1.0.4'), 'PRIVACY.md must apply to v1.0.4');
+  assert.ok(privacyMd.includes("redirect: 'error'"), 'PRIVACY.md must document fail-closed refresh GET');
+  assert.ok(privacyMd.includes("credentials: 'include'"), 'PRIVACY.md must document credentials: include');
+  assert.equal(privacyMd.includes('never issues its own network requests'), false, 'PRIVACY.md must not contradict 1-click refresh');
+
   const noBridge = await requestTradeHistoryRefresh();
   assert.equal(noBridge.ok, false);
   assert.equal(noBridge.reason, 'bridge_unavailable');

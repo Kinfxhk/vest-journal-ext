@@ -1,12 +1,12 @@
-# Chrome Web Store Submission — Vest Journal Pro (v1.0.0)
+# Chrome Web Store Submission — Vest Journal Pro (v1.0.4)
 
 Everything the dashboard asks for, copy-paste ready.
 
 ## Package
 
-- Upload file: `dist/vest-journal-pro-v1.0.0-chrome.zip` (manifest.json at archive root, 65 KB)
+- Upload file: `dist/vest-journal-pro-v1.0.4-chrome.zip` (manifest.json at archive root)
 - Extension ID after first upload: `bgigmgpedjkjlpibmfnljhjeekbcgkij` (local unpacked ID — a store ID is issued on first publish)
-- Version: `1.0.0`
+- Version: `1.0.4`
 
 ## Listing (English)
 
@@ -62,7 +62,7 @@ Everything the dashboard asks for, copy-paste ready.
 
 - **Single purpose:** "Displays a read-only trade journal, PnL calendar and candlestick replay for the user's own Vest Markets account page."
 - **`storage` justification:** "Stores the user's journal settings (theme, language), their own review notes/tags and a local cache of their trades so the dashboard renders instantly. Data never leaves the device."
-- **Content script scope `https://next.vestmarkets.com/*`:** "Required to render the journal overlay on the user's own Vest Markets trading page and to read the JSON responses that page has already loaded. The extension declares no host permissions and issues no network requests of its own."
+- **Content script scope `https://next.vestmarkets.com/*`:** "Required to render the journal overlay on the user's own Vest Markets trading page, passively read the closed-position JSON GET responses that page loads, and — only when the user explicitly clicks the Refresh button — issue a single read-only GET (`redirect: 'error'`, `credentials: 'include'`) to that same observed `*.vestmarkets.com` closed-positions endpoint. The extension declares no host permissions, never reads Authorization/Cookie headers, never sends POST/PUT/DELETE, and never transmits data off-device."
 - **Remote code:** No, I am not using remote code.
 - **Data usage:** no user data collected, no sale, no third-party transfer, no advertising use.
 - **Affiliate disclosure (CWS Affiliate Ads policy):** the store listing and the in-product About panel/popup both disclose that Vest Markets links use the author's referral code `KINFX` and may earn a commission; disclosure is visible before install and inside the UI.

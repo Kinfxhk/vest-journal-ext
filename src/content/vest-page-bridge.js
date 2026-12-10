@@ -7,15 +7,17 @@
   window.__VJP_BRIDGE_INSTALLED__ = true;
 
   const scriptEl = document.currentScript;
-  const nonce = scriptEl?.dataset?.vjpNonce || '';
+  // Dedicated inbound command token: authenticates vjp:to-page commands ONLY.
+  // Never echoed on outbound vjp:from-page events so page scripts cannot steal it.
+  const cmdToken = scriptEl?.dataset?.vjpNonce || '';
   if (scriptEl) scriptEl.removeAttribute('data-vjp-nonce');
-  if (!nonce) return;
+  if (!cmdToken) return;
   const vjpShapes = [];
 
   function emitToContent(type, data) {
     window.dispatchEvent(
       new CustomEvent('vjp:from-page', {
-        detail: JSON.stringify({ nonce, type, data }),
+        detail: JSON.stringify({ type, data }),
       })
     );
   }
@@ -148,9 +150,10 @@
   const IGNORED_ENDPOINT_RE =
     /\/(?:positions\/(?:open(?:ed)?|active|live|current)|(?:open(?:ed)?|active|live)-positions|orders\/(?:open(?:ed)?|active|pending|working)|(?:open(?:ed)?|active|pending|working)-orders|orderbook|depth|candles|klines|tickers|balances?)(?:[/?#]|$)/i;
 
-  // Volatile in-memory metadata of the last observed closed-trade GET request
-  // (never persisted to storage; used only for user-initiated 1-click refresh).
-  let lastTradeRequest = null;
+  // Volatile in-memory URL of the last observed closed-trade GET request.
+  // Never captures or stores any request headers (no Authorization/Cookie/Proxy-Authorization);
+  // 1-click refresh relies strictly on browser-managed credentials ('include') with redirect: 'error'.
+  let lastTradeUrl = null;
   let refreshInFlight = false;
 
   function isCandidateUrl(rawUrl) {
@@ -164,31 +167,6 @@
     } catch {
       return false;
     }
-  }
-
-  function extractHeaders(rawHeaders) {
-    const out = {};
-    if (!rawHeaders) return out;
-    try {
-      if (typeof rawHeaders.forEach === 'function') {
-        rawHeaders.forEach((v, k) => {
-          if (typeof k === 'string' && typeof v === 'string') out[k] = v;
-        });
-      } else if (Array.isArray(rawHeaders)) {
-        for (const pair of rawHeaders) {
-          if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
-            out[pair[0]] = pair[1];
-          }
-        }
-      } else if (typeof rawHeaders === 'object') {
-        for (const [k, v] of Object.entries(rawHeaders)) {
-          if (typeof v === 'string') out[k] = v;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return out;
   }
 
   function pickList(payload) {
@@ -229,17 +207,13 @@
     return hits > 0;
   }
 
-  function emitPayload(rawUrl, payload, reqMeta = null) {
+  function emitPayload(rawUrl, payload) {
     try {
       const list = pickList(payload);
       if (!list || !list.length) return;
       if (!looksLikeTradeRows(list)) return;
-      if (reqMeta && isCandidateUrl(rawUrl)) {
-        lastTradeRequest = {
-          url: String(rawUrl),
-          headers: reqMeta.headers || {},
-          credentials: reqMeta.credentials || 'include',
-        };
+      if (isCandidateUrl(rawUrl)) {
+        lastTradeUrl = String(rawUrl);
       }
       emitToContent('vest-readonly-data', { url: String(rawUrl).slice(0, 300), payload, rows: list.length });
     } catch {
@@ -255,8 +229,6 @@
         const rawUrl = typeof input === 'string' ? input : input?.url || '';
         const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
         if (method === 'GET' && res && res.ok && rawUrl && isCandidateUrl(rawUrl)) {
-          const reqHeaders = extractHeaders(init?.headers || (typeof input === 'object' ? input?.headers : null));
-          const reqCredentials = init?.credentials || (typeof input === 'object' && input?.credentials) || 'include';
           const declared = Number(res.headers?.get?.('content-length') || 0);
           if (!declared || declared <= MAX_PAYLOAD_CHARS) {
             const clone = res.clone();
@@ -267,7 +239,7 @@
                 return JSON.parse(text);
               })
               .then((payload) => {
-                if (payload) emitPayload(rawUrl, payload, { headers: reqHeaders, credentials: reqCredentials });
+                if (payload) emitPayload(rawUrl, payload);
               })
               .catch(() => {});
           }
@@ -284,34 +256,18 @@
   if (XHR && XHR.prototype) {
     const origOpen = XHR.prototype.open;
     const origSend = XHR.prototype.send;
-    const origSetHeader = XHR.prototype.setRequestHeader;
     XHR.prototype.open = function vjpXhrOpen(method, url) {
       try {
         this.__vjpUrl = url;
         this.__vjpMethod = String(method || 'GET').toUpperCase();
-        this.__vjpHeaders = {};
       } catch {
         // ignore
       }
       return origOpen.apply(this, arguments);
     };
-    if (typeof origSetHeader === 'function') {
-      XHR.prototype.setRequestHeader = function vjpXhrSetHeader(name, value) {
-        try {
-          if (this.__vjpHeaders && typeof name === 'string' && typeof value === 'string') {
-            this.__vjpHeaders[name] = value;
-          }
-        } catch {
-          // ignore
-        }
-        return origSetHeader.apply(this, arguments);
-      };
-    }
     XHR.prototype.send = function vjpXhrSend() {
       try {
         if (this.__vjpMethod === 'GET' && isCandidateUrl(this.__vjpUrl)) {
-          const xhrHeaders = this.__vjpHeaders ? { ...this.__vjpHeaders } : {};
-          const xhrCreds = this.withCredentials ? 'include' : 'same-origin';
           this.addEventListener(
             'load',
             () => {
@@ -326,7 +282,7 @@
                     payload = JSON.parse(this.responseText);
                   }
                 }
-                if (payload) emitPayload(this.__vjpUrl, payload, { headers: xhrHeaders, credentials: xhrCreds });
+                if (payload) emitPayload(this.__vjpUrl, payload);
               } catch {
                 // ignore
               }
@@ -343,20 +299,18 @@
 
   async function refreshObservedTrades() {
     if (refreshInFlight) return { ok: false, reason: 'in_flight' };
-    if (!lastTradeRequest || !isCandidateUrl(lastTradeRequest.url) || typeof origFetch !== 'function') {
+    if (!lastTradeUrl || !isCandidateUrl(lastTradeUrl) || typeof origFetch !== 'function') {
       return { ok: false, reason: 'no_captured_endpoint' };
     }
     refreshInFlight = true;
     try {
-      const fetchInit = {
+      const res = await origFetch.call(window, lastTradeUrl, {
         method: 'GET',
-        credentials: lastTradeRequest.credentials || 'include',
-      };
-      if (lastTradeRequest.headers && Object.keys(lastTradeRequest.headers).length > 0) {
-        fetchInit.headers = { ...lastTradeRequest.headers };
-      }
-      const res = await origFetch.call(window, lastTradeRequest.url, fetchInit);
+        credentials: 'include',
+        redirect: 'error',
+      });
       if (!res || !res.ok) return { ok: false, reason: 'http_error', status: res?.status || 0 };
+      if (!res.url || !isCandidateUrl(res.url)) return { ok: false, reason: 'invalid_response_url' };
       const declared = Number(res.headers?.get?.('content-length') || 0);
       if (declared && declared > MAX_PAYLOAD_CHARS) return { ok: false, reason: 'payload_too_large' };
       const text = await res.text();
@@ -365,7 +319,7 @@
       const list = pickList(payload);
       return {
         ok: true,
-        url: String(lastTradeRequest.url).slice(0, 300),
+        url: String(res.url).slice(0, 300),
         payload,
         rows: Array.isArray(list) ? list.length : 0,
       };
@@ -383,7 +337,7 @@
     } catch {
       return;
     }
-    if (!nonce || !msg || msg.nonce !== nonce) return;
+    if (!cmdToken || !msg || msg.token !== cmdToken) return;
     if (msg.type === 'highlight-trade') {
       const result = await highlightTradeOnTvChart(msg.data);
       emitToContent('highlight-result', { requestId: msg.requestId, ...result });

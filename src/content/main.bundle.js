@@ -2565,37 +2565,62 @@ const { DEFAULT_LOCALE, DEFAULT_THEME, STORAGE_KEYS } = __req("src/shared/consta
 const { toHktDateStr } = __req("src/shared/journal-math.js");
 const { normalizeThemeId } = __req("src/shared/themes.js");
 
-let bridgeNonce = null;
+let bridgeCmdToken = null;
 let bridgeInjected = false;
 
-function makeNonce() {
+const MAX_BRIDGE_DETAIL_CHARS = 4_500_000;
+
+function makeToken() {
   const arr = new Uint8Array(16);
   crypto.getRandomValues(arr);
   return [...arr].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function isAllowedVestDataUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl || rawUrl.length > 300) return false;
+  try {
+    const u = new URL(rawUrl, 'https://next.vestmarkets.com');
+    if (u.protocol !== 'https:') return false;
+    if (!/(^|\.)vestmarkets\.com$/i.test(u.hostname)) return false;
+    if (isIgnoredVestUrl(u.href)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseFromPageEvent(e) {
+  if (!e || typeof e.detail !== 'string' || e.detail.length > MAX_BRIDGE_DETAIL_CHARS) return null;
+  try {
+    const msg = JSON.parse(e.detail);
+    if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return null;
+    if (!msg.data || typeof msg.data !== 'object') return null;
+    return msg;
+  } catch {
+    return null;
+  }
+}
+
 function injectReadOnlyBridge(onObservedTrades) {
   if (bridgeInjected) return;
   bridgeInjected = true;
-  bridgeNonce = makeNonce();
+  bridgeCmdToken = makeToken();
 
   window.addEventListener('vjp:from-page', (e) => {
-    let msg;
-    try {
-      msg = JSON.parse(e.detail);
-    } catch {
-      return;
-    }
-    if (!msg || msg.nonce !== bridgeNonce) return;
+    const msg = parseFromPageEvent(e);
+    if (!msg) return;
     if (msg.type === 'vest-readonly-data' && typeof onObservedTrades === 'function') {
-      const normalized = normalizeVestPayload(msg.data?.payload, { url: msg.data?.url });
+      const url = msg.data.url;
+      if (!isAllowedVestDataUrl(url)) return;
+      if (!msg.data.payload || typeof msg.data.payload !== 'object') return;
+      const normalized = normalizeVestPayload(msg.data.payload, { url });
       if (normalized.length > 0) onObservedTrades(normalized);
     }
   });
 
   const s = document.createElement('script');
   s.src = chrome.runtime.getURL('src/content/vest-page-bridge.js');
-  s.dataset.vjpNonce = bridgeNonce;
+  s.dataset.vjpNonce = bridgeCmdToken;
   s.async = false;
   s.addEventListener('load', () => s.remove(), { once: true });
   (document.head || document.documentElement).append(s);
@@ -2603,7 +2628,7 @@ function injectReadOnlyBridge(onObservedTrades) {
 
 /** Send a Layer A highlight request to the MAIN-world TradingView hook (with timeout fallback). */
 function requestLiveChartHighlight(trade) {
-  if (!bridgeNonce) return Promise.resolve({ liveSynced: false });
+  if (!bridgeCmdToken) return Promise.resolve({ liveSynced: false });
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   return new Promise((resolve) => {
@@ -2613,17 +2638,12 @@ function requestLiveChartHighlight(trade) {
     }, 600);
 
     function onRes(e) {
-      let msg;
-      try {
-        msg = JSON.parse(e.detail);
-      } catch {
-        return;
-      }
-      if (!msg || msg.nonce !== bridgeNonce || msg.type !== 'highlight-result') return;
-      if (msg.data?.requestId !== requestId) return;
+      const msg = parseFromPageEvent(e);
+      if (!msg || msg.type !== 'highlight-result') return;
+      if (typeof msg.data.requestId !== 'string' || msg.data.requestId !== requestId) return;
       clearTimeout(timer);
       window.removeEventListener('vjp:from-page', onRes);
-      resolve({ liveSynced: Boolean(msg.data?.liveSynced) });
+      resolve({ liveSynced: Boolean(msg.data.liveSynced) });
     }
 
     const chartTrade = {
@@ -2638,7 +2658,7 @@ function requestLiveChartHighlight(trade) {
     window.addEventListener('vjp:from-page', onRes);
     window.dispatchEvent(
       new CustomEvent('vjp:to-page', {
-        detail: JSON.stringify({ nonce: bridgeNonce, type: 'highlight-trade', requestId, data: chartTrade }),
+        detail: JSON.stringify({ token: bridgeCmdToken, type: 'highlight-trade', requestId, data: chartTrade }),
       })
     );
   });
@@ -2646,7 +2666,7 @@ function requestLiveChartHighlight(trade) {
 
 /** Trigger a strictly read-only GET refresh via the MAIN-world bridge. */
 function requestTradeHistoryRefresh({ timeoutMs = 6000 } = {}) {
-  if (!bridgeNonce) return Promise.resolve({ ok: false, reason: 'bridge_unavailable', trades: [] });
+  if (!bridgeCmdToken) return Promise.resolve({ ok: false, reason: 'bridge_unavailable', trades: [] });
   const requestId = `rf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   return new Promise((resolve) => {
@@ -2656,28 +2676,28 @@ function requestTradeHistoryRefresh({ timeoutMs = 6000 } = {}) {
     }, timeoutMs);
 
     function onRes(e) {
-      let msg;
-      try {
-        msg = JSON.parse(e.detail);
-      } catch {
-        return;
-      }
-      if (!msg || msg.nonce !== bridgeNonce || msg.type !== 'refresh-result') return;
-      if (msg.data?.requestId !== requestId) return;
+      const msg = parseFromPageEvent(e);
+      if (!msg || msg.type !== 'refresh-result') return;
+      if (typeof msg.data.requestId !== 'string' || msg.data.requestId !== requestId) return;
       clearTimeout(timer);
       window.removeEventListener('vjp:from-page', onRes);
-      if (!msg.data?.ok) {
-        resolve({ ok: false, reason: msg.data?.reason || 'unknown', trades: [] });
+      if (msg.data.ok !== true) {
+        const reason = typeof msg.data.reason === 'string' ? msg.data.reason.slice(0, 64) : 'unknown';
+        resolve({ ok: false, reason, trades: [] });
         return;
       }
-      const trades = normalizeVestPayload(msg.data?.payload, { url: msg.data?.url });
+      if (!isAllowedVestDataUrl(msg.data.url) || !msg.data.payload || typeof msg.data.payload !== 'object') {
+        resolve({ ok: false, reason: 'invalid_response_url', trades: [] });
+        return;
+      }
+      const trades = normalizeVestPayload(msg.data.payload, { url: msg.data.url });
       resolve({ ok: true, reason: 'ok', trades });
     }
 
     window.addEventListener('vjp:from-page', onRes);
     window.dispatchEvent(
       new CustomEvent('vjp:to-page', {
-        detail: JSON.stringify({ nonce: bridgeNonce, type: 'refresh-trades', requestId }),
+        detail: JSON.stringify({ token: bridgeCmdToken, type: 'refresh-trades', requestId }),
       })
     );
   });

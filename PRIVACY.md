@@ -1,6 +1,6 @@
 # Privacy Policy — Vest Journal Pro
 
-_Last updated: 2026-12-08 · Applies to extension version 1.0.0_
+_Last updated: 2026-12-10 · Applies to extension version 1.0.4_
 
 **Vest Journal Pro** ("the extension") is an unofficial, read-only trade-journal overlay for `next.vestmarkets.com`, published by KINFX. It is not affiliated with, endorsed by, or operated by Vest Markets.
 
@@ -8,7 +8,7 @@ _Last updated: 2026-12-08 · Applies to extension version 1.0.0_
 
 The extension has three kinds of data handling, and all three happen **inside your own browser**:
 
-1. **Passive observation of the page's own responses.** When you are logged in to `next.vestmarkets.com`, that page makes its own HTTPS `GET` requests to `*.vestmarkets.com` to load your account, positions, executions and history. The extension attaches a small script to that page which **clones those already-completed responses** (JSON only, GET only) so the journal can display them. The original request and response are returned to the page untouched; the extension never issues its own network requests, never adds headers, and never reads cookies, `Authorization` headers or any login credential.
+1. **Passive observation & explicit 1-click read-only refresh.** When you are logged in to `next.vestmarkets.com`, that page makes its own HTTPS `GET` requests to `*.vestmarkets.com` to load your closed positions, executions and history. The extension attaches a small script to that page which **clones those already-completed responses** (JSON only, GET only, excluding open-position/open-order endpoints) so the journal can display them. The original request and response are returned to the page untouched. **Only when you explicitly click the Refresh button** inside the journal toolbar, the extension issues a single read-only `GET` (`redirect: 'error'`, `credentials: 'include'`) to the same observed `*.vestmarkets.com` closed-positions endpoint. The extension never reads or stores `Authorization`, `Cookie`, or `Proxy-Authorization` headers, never adds custom headers, never sends `POST`/`PUT`/`PATCH`/`DELETE` requests, and never transmits data off-device.
 2. **Local storage.** Trades parsed from those responses, your review notes/tags, and your theme/language preferences are written to `chrome.storage.local` in your own Chrome profile.
 3. **Chart highlighting on request.** When you click a trade row, the extension may call the page's own TradingView chart API (`setVisibleRange`, `createShape`, `removeEntity`) to draw entry/exit markers on the chart that is already on screen. This only changes what is drawn on the page, never the account.
 
@@ -27,7 +27,7 @@ The extension has three kinds of data handling, and all three happen **inside yo
 | `storage` | Saves your trade cache, notes, tags and display preferences locally in your browser profile. |
 | Content script on `https://next.vestmarkets.com/*` | Required to render the journal overlay on your own Vest Markets trading page and to read the page's already-loaded JSON responses. |
 
-The extension declares **no host permissions** and makes **no extension-initiated requests**. It cannot read data from any other website.
+The extension declares **no host permissions** and sends no background or off-device requests; the only network request it can initiate is a single read-only `GET` (`redirect: 'error'`, `credentials: 'include'`) to the same observed `*.vestmarkets.com` closed-positions endpoint when you explicitly click the Refresh button. It cannot read data from any other website.
 
 ## 4. Data retention and deletion
 

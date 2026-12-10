@@ -34,9 +34,9 @@
 </p>
 
 > [!NOTE]
-> **100% 只讀設計（Read-Only by Design）**：本擴充功能**絕不**向 Vest Markets 發出任何寫入請求（不下單、不改單、不平倉、不改動結帳或優惠碼），亦不存取 API 金鑰或登入憑證。點擊交易紀錄僅於畫面繪製入場／出場視覺標記，所有交易快取與覆盤筆記均儲存於你的本機 Chrome。
+> **100% 只讀設計（Read-Only by Design）**：本擴充功能**絕不**向 Vest Markets 發出任何寫入請求（不下單、不改單、不平倉、不改動結帳或優惠碼），亦不讀取 `Authorization`／`Cookie` 標頭或任何 API 金鑰。平常僅被動觀察 `*.vestmarkets.com` 已平倉 JSON `GET` 回應；只有當你主動點擊工具列的刷新按鈕時，才會向同一已觀察的 `*.vestmarkets.com` 已平倉端點發出單次只讀 `GET`（`redirect: 'error'`、`credentials: 'include'`）。所有交易快取與覆盤筆記均儲存於你的本機 Chrome，絕不上傳。
 >
-> **Read-Only by Design**: This extension **never** sends write requests to Vest Markets (no orders, amendments, closes, or coupon/checkout mutations), and never accesses API keys or session tokens. Clicking a trade row only renders visual entry/exit markers on screen; all cached trades and notes remain strictly local in your Chrome profile.
+> **Read-Only by Design**: This extension **never** sends write requests to Vest Markets (no POST/PUT/DELETE, orders, amendments, closes, or coupon/checkout mutations), and never reads `Authorization`/`Cookie` headers or API keys. It passively observes read-only `*.vestmarkets.com` closed-position `GET` responses, and only when you explicitly click the Refresh button does it issue a single read-only `GET` (`redirect: 'error'`, `credentials: 'include'`) to that same observed `*.vestmarkets.com` closed-positions endpoint. All cached trades and notes remain strictly local in your Chrome profile and are never transmitted off-device.
 
 ---
 
@@ -170,7 +170,7 @@ python3 -m http.server 4173
 
 ### 1. 最小權限與零遙測 / Minimal Permissions & Zero Telemetry
 - **單一權限**：`manifest.json` 僅申請 `permissions: ["storage"]`，不申請 `cookies`、`tabs`、`webRequest` 或任何外部追蹤權限。
-- **被動只讀觀察**：僅觀察瀏覽器本身於 `*.vestmarkets.com` 已載入的 JSON `GET` 回應，嚴格禁止任何下單、改單、平倉、跟單或結帳修改行為。
+- **被動只讀觀察＋手動單次只讀刷新**：平常僅被動觀察瀏覽器本身於 `*.vestmarkets.com` 已載入的已平倉 JSON `GET` 回應；只有在使用者主動點擊刷新按鈕時，才向同一已觀察的 `*.vestmarkets.com` 已平倉端點發出單次只讀 `GET`（`redirect: 'error'`、`credentials: 'include'`）。絕不讀取 `Authorization`／`Cookie` 標頭，嚴格禁止任何 `POST`/`PUT`/`DELETE`、下單、改單、平倉、跟單或結帳修改行為，亦絕不將資料傳出本機。
 - **全本機儲存**：交易快取、語言偏好（`zh-HK` / `en`）、主題設定及覆盤筆記全部儲存於你的本機瀏覽器（`chrome.storage.local`），絕不上傳至任何第三方伺服器。詳情請參閱 [`PRIVACY.md`](PRIVACY.md)。
 
 ### 2. 雙層 K 線覆盤引擎 / Hybrid Dual-Layer Chart Replay
