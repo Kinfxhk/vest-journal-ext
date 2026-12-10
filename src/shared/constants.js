@@ -2,7 +2,7 @@
 // Strictly 100% read-only: zero order/trade execution endpoints, zero telemetry.
 
 export const EXT_NAME = 'Vest Journal Pro';
-export const EXT_VERSION = '1.0.0';
+export const EXT_VERSION = '1.0.4';
 export const DEFAULT_LOCALE = 'zh-HK';
 export const DEFAULT_THEME = 'terminal-slate';
 

@@ -28,7 +28,7 @@ export function injectReadOnlyBridge(onObservedTrades) {
     }
     if (!msg || msg.nonce !== bridgeNonce) return;
     if (msg.type === 'vest-readonly-data' && typeof onObservedTrades === 'function') {
-      const normalized = normalizeVestPayload(msg.data?.payload);
+      const normalized = normalizeVestPayload(msg.data?.payload, { url: msg.data?.url });
       if (normalized.length > 0) onObservedTrades(normalized);
     }
   });
@@ -79,6 +79,45 @@ export function requestLiveChartHighlight(trade) {
     window.dispatchEvent(
       new CustomEvent('vjp:to-page', {
         detail: JSON.stringify({ nonce: bridgeNonce, type: 'highlight-trade', requestId, data: chartTrade }),
+      })
+    );
+  });
+}
+
+/** Trigger a strictly read-only GET refresh via the MAIN-world bridge. */
+export function requestTradeHistoryRefresh({ timeoutMs = 6000 } = {}) {
+  if (!bridgeNonce) return Promise.resolve({ ok: false, reason: 'bridge_unavailable', trades: [] });
+  const requestId = `rf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('vjp:from-page', onRes);
+      resolve({ ok: false, reason: 'timeout', trades: [] });
+    }, timeoutMs);
+
+    function onRes(e) {
+      let msg;
+      try {
+        msg = JSON.parse(e.detail);
+      } catch {
+        return;
+      }
+      if (!msg || msg.nonce !== bridgeNonce || msg.type !== 'refresh-result') return;
+      if (msg.data?.requestId !== requestId) return;
+      clearTimeout(timer);
+      window.removeEventListener('vjp:from-page', onRes);
+      if (!msg.data?.ok) {
+        resolve({ ok: false, reason: msg.data?.reason || 'unknown', trades: [] });
+        return;
+      }
+      const trades = normalizeVestPayload(msg.data?.payload, { url: msg.data?.url });
+      resolve({ ok: true, reason: 'ok', trades });
+    }
+
+    window.addEventListener('vjp:from-page', onRes);
+    window.dispatchEvent(
+      new CustomEvent('vjp:to-page', {
+        detail: JSON.stringify({ nonce: bridgeNonce, type: 'refresh-trades', requestId }),
       })
     );
   });
@@ -172,8 +211,26 @@ function pickArray(payload) {
   return best;
 }
 
+const IGNORED_VEST_ENDPOINT_RE =
+  /\/(?:positions\/(?:open(?:ed)?|active|live|current)|(?:open(?:ed)?|active|live)-positions|orders\/(?:open(?:ed)?|active|pending|working)|(?:open(?:ed)?|active|pending|working)-orders|orderbook|depth|candles|klines|tickers|balances?)(?:[/?#]|$)/i;
+
+const NON_CLOSED_STATUS_RE =
+  /^(OPEN|OPENED|ACTIVE|LIVE|PENDING|NEW|WORKING|UNFILLED|PARTIAL(?:LY)?_?FILLED|CANCEL(?:LED|ED)|REJECTED|EXPIRED)$/i;
+
+/** Returns true if a Vest URL belongs to live/open positions, open orders, or market data. */
+export function isIgnoredVestUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl, 'https://next.vestmarkets.com');
+    return IGNORED_VEST_ENDPOINT_RE.test(u.pathname);
+  } catch {
+    return IGNORED_VEST_ENDPOINT_RE.test(rawUrl);
+  }
+}
+
 /** Normalize Vest closed positions / fills / history payload into Vest Journal Pro trade records. */
-export function normalizeVestPayload(payload) {
+export function normalizeVestPayload(payload, { url = '' } = {}) {
+  if (url && isIgnoredVestUrl(url)) return [];
   const arr = pickArray(payload).slice(0, 1000);
   const out = [];
   const seen = new Set();
@@ -182,14 +239,21 @@ export function normalizeVestPayload(payload) {
     if (!raw || typeof raw !== 'object') continue;
     const row = mergeRow(raw);
 
+    // Reject open / non-closed status rows explicitly
+    if (row.isOpen === true || row.is_open === true || row.open === true) continue;
+    if (row.isClosed === false || row.is_closed === false || row.closed === false) continue;
+    const statusRaw = firstStr(row, ['status', 'state', 'positionStatus', 'position_status', 'orderStatus', 'order_status']);
+    if (statusRaw && NON_CLOSED_STATUS_RE.test(statusRaw.trim())) continue;
+
     const entryTime =
       firstTime(row, ['entryTime', 'entry_time', 'openTime', 'open_time', 'openedAt', 'opened_at', 'openDate', 'open_date']) ??
-      firstTime(row, ['openDate', 'openedAt', 'createdAt', 'created_at']);
-    const exitTime =
-      firstTime(row, [
-        'exitTime', 'exit_time', 'closeTime', 'close_time', 'closedAt', 'closed_at', 'closeDate', 'close_date',
-        'fillTime', 'fill_time', 'executedAt', 'executed_at', 'updatedAt', 'updated_at',
-      ]) ?? firstTime(row, ['closeDate', 'closedAt', 'createdAt', 'created_at']);
+      firstTime(row, ['createdAt', 'created_at']);
+    // Strictly require a genuine close/exit/fill/execution timestamp — never fall back to updatedAt or createdAt.
+    const exitTime = firstTime(row, [
+      'exitTime', 'exit_time', 'closeTime', 'close_time', 'closedAt', 'closed_at', 'closeDate', 'close_date',
+      'fillTime', 'fill_time', 'executedAt', 'executed_at',
+    ]);
+    if (exitTime === null) continue;
 
     const entryPrice = firstNum(row, [
       'entryPrice', 'entry_price', 'avgEntryPrice', 'avg_entry_price', 'openPrice', 'open_price',
@@ -199,16 +263,16 @@ export function normalizeVestPayload(payload) {
       'exitPrice', 'exit_price', 'avgExitPrice', 'avg_exit_price', 'closePrice', 'close_price',
       'exitPx', 'exit_px', 'fillPrice', 'fill_price',
     ]);
-    // A pure fill record carries one price only — treat it as the exit (and entry if flat).
+    // A pure fill record carries one price only — treat it as the exit if entryPrice is also present.
     if (exitPrice === null) exitPrice = firstNum(row, ['price', 'execPrice', 'exec_price']);
 
-    if (entryPrice === null || exitPrice === null) continue;
-    const closedAt = exitTime ?? entryTime;
-    if (!closedAt) continue;
+    if (entryPrice === null || exitPrice === null || entryPrice <= 0 || exitPrice <= 0) continue;
+    const closedAt = exitTime;
 
     const sizeRaw = firstNum(row, [
       'size', 'qty', 'quantity', 'amount', 'volume', 'contracts', 'filledQty', 'filled_qty', 'executedQty', 'executed_qty',
     ]);
+    const absSize = sizeRaw !== null ? Math.abs(sizeRaw) : 0;
     const sideRaw = firstStr(row, ['side', 'positionSide', 'position_side', 'direction', 'orderSide', 'order_side']);
     let side;
     if (sideRaw) {
@@ -222,11 +286,17 @@ export function normalizeVestPayload(payload) {
       side = 'LONG';
     }
 
-    const netPnl =
-      firstNum(row, [
-        'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
-        'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
-      ]) ?? 0;
+    let netPnl = firstNum(row, [
+      'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
+      'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
+    ]);
+    if (netPnl === null) {
+      if (absSize > 0 && entryPrice > 0 && exitPrice > 0) {
+        netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
+      } else {
+        netPnl = 0;
+      }
+    }
 
     const startMs = Math.min(entryTime ?? closedAt, closedAt);
     const id =
@@ -245,16 +315,54 @@ export function normalizeVestPayload(payload) {
       exitTime: closedAt,
       entryPrice,
       exitPrice,
-      size: Math.abs(sizeRaw ?? 0) || 1,
+      size: absSize > 0 ? absSize : 1,
       netPnl,
-      tags: [],
-      note: '',
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      note: typeof row.note === 'string' ? row.note : '',
       dateStr: toHktDateStr(closedAt),
     });
   }
 
   out.sort((a, b) => b.exitTime - a.exitTime);
   return out;
+}
+
+/** Stable deduplication key for a normalized trade record. */
+export function getTradeKey(trade) {
+  if (!trade || typeof trade !== 'object') return '';
+  const id = typeof trade.id === 'string' ? trade.id.trim() : String(trade.id || '').trim();
+  const synthetic = `${trade.symbol}-${trade.exitTime}`;
+  if (id && id !== synthetic) return `id:${id}`;
+  return `sig:${trade.symbol || 'UNKNOWN'}|${trade.side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
+}
+
+/** Sanitize cached trade records (drops any pre-v1.0.4 corrupted rows with zero/negative prices or open status). */
+export function sanitizeCachedTrades(rawTrades) {
+  if (!Array.isArray(rawTrades) || rawTrades.length === 0) return [];
+  return normalizeVestPayload(rawTrades);
+}
+
+/** Upsert newly observed closed trades into existing cached trades by stable trade key. */
+export function mergeTrades(existingTrades = [], incomingTrades = []) {
+  const map = new Map();
+  for (const tr of sanitizeCachedTrades(existingTrades)) {
+    map.set(getTradeKey(tr), tr);
+  }
+  for (const tr of sanitizeCachedTrades(incomingTrades)) {
+    const key = getTradeKey(tr);
+    const prev = map.get(key);
+    if (prev) {
+      map.set(key, {
+        ...prev,
+        ...tr,
+        tags: tr.tags && tr.tags.length > 0 ? tr.tags : prev.tags || [],
+        note: tr.note ? tr.note : prev.note || '',
+      });
+    } else {
+      map.set(key, tr);
+    }
+  }
+  return [...map.values()].sort((a, b) => b.exitTime - a.exitTime).slice(0, 1000);
 }
 
 export async function loadLocalJournalState() {
@@ -266,14 +374,18 @@ export async function loadLocalJournalState() {
       STORAGE_KEYS.cachedTrades,
       STORAGE_KEYS.demoDismissed,
     ]);
+    const rawCached = Array.isArray(res[STORAGE_KEYS.cachedTrades]) ? res[STORAGE_KEYS.cachedTrades] : [];
+    const cachedTrades = sanitizeCachedTrades(rawCached);
+    if (rawCached.length > 0 && cachedTrades.length !== rawCached.length) {
+      // Persist cleaned cache immediately so pre-v1.0.4 corrupted rows are removed on first load.
+      await saveLocalCachedTrades(cachedTrades);
+    }
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
       theme: normalizeThemeId(res[STORAGE_KEYS.theme] || DEFAULT_THEME),
       notesMap: res[STORAGE_KEYS.notes] || {},
       demoDismissed: Boolean(res[STORAGE_KEYS.demoDismissed]),
-      cachedTrades: Array.isArray(res[STORAGE_KEYS.cachedTrades])
-        ? normalizeVestPayload(res[STORAGE_KEYS.cachedTrades])
-        : [],
+      cachedTrades,
     };
   } catch {
     return { locale: DEFAULT_LOCALE, theme: DEFAULT_THEME, notesMap: {}, cachedTrades: [], demoDismissed: false };

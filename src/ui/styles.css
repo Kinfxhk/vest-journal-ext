@@ -306,6 +306,7 @@
 
 .is-pos { color: var(--vjp-pos); }
 .is-neg { color: var(--vjp-neg); }
+.is-flat { color: var(--vjp-muted); }
 
 /* ---- Dynamic Island Floating Pill (Terminal Bar Aesthetic) ---- */
 .vjp-island {
@@ -387,6 +388,7 @@
 
 .vjp-island-v.is-pos { color: var(--vjp-pos); }
 .vjp-island-v.is-neg { color: var(--vjp-neg); }
+.vjp-island-v.is-flat { color: var(--vjp-muted); }
 .vjp-island-v.is-rf { color: var(--vjp-warn); }
 .vjp-island-metric.is-rf-alert .vjp-island-v.is-rf { color: var(--vjp-neg); }
 
@@ -574,6 +576,67 @@ dialog.vjp-dialog::backdrop {
 .vjp-btn-ghost:hover {
   border-color: var(--vjp-border-strong);
   background: var(--vjp-panel-3);
+}
+
+/* ---- Segmented Language Switcher (繁中 / EN) ---- */
+.vjp-lang-seg {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 2px;
+  gap: 2px;
+  background: var(--vjp-bg);
+  border: 1px solid var(--vjp-border);
+  border-radius: var(--vjp-r);
+}
+
+.vjp-lang-opt {
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--vjp-r-sm);
+  background: transparent;
+  color: var(--vjp-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.vjp-lang-opt:hover:not(.is-active) {
+  color: var(--vjp-text);
+  background: var(--vjp-panel-2);
+}
+
+.vjp-lang-opt.is-active {
+  background: var(--vjp-panel-3);
+  border-color: var(--vjp-accent);
+  color: var(--vjp-text-strong);
+  font-weight: 700;
+}
+
+/* ---- 1-Click Read-Only Refresh Icon Button ---- */
+.vjp-refresh-btn {
+  width: 26px;
+  padding: 0;
+}
+
+.vjp-refresh-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.vjp-refresh-btn.is-spinning .vjp-refresh-ico {
+  animation: vjp-spin 0.8s linear infinite;
+}
+
+@keyframes vjp-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .vjp-btn-close {
@@ -826,6 +889,7 @@ dialog.vjp-dialog::backdrop {
 
 .vjp-sym-fill.is-pos { background: var(--vjp-pos); }
 .vjp-sym-fill.is-neg { background: var(--vjp-neg); }
+.vjp-sym-fill.is-flat { background: var(--vjp-muted); }
 
 .vjp-sym-val {
   font-family: ui-monospace, monospace;

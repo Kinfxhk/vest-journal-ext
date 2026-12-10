@@ -5,7 +5,7 @@
 // - Reorders existing <tr> elements in <tbody> using moveBefore/appendChild without rebuilding tbody.
 
 import { t } from '../shared/i18n.js';
-import { formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd } from '../shared/journal-math.js';
+import { formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd, getPnlClass } from '../shared/journal-math.js';
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -29,7 +29,7 @@ export function renderTradeTableShell(trades, { symbols = [], filters = {}, note
             const saved = notesMap[tr.id] || {};
             const noteText = saved.note ?? tr.note ?? '';
             const tags = saved.tags ?? tr.tags ?? [];
-            const isWin = Number(tr.netPnl) >= 0;
+            const pnlClass = getPnlClass(tr.netPnl);
             const hold = formatHoldDuration(tr.entryTime, tr.exitTime);
             const sideLabel = String(tr.side || '').toUpperCase();
 
@@ -42,7 +42,7 @@ export function renderTradeTableShell(trades, { symbols = [], filters = {}, note
                 <td class="vjp-mono vjp-num" data-value="${tr.exitPrice}">${escapeHtml(formatPrice(tr.exitPrice))}</td>
                 <td class="vjp-mono vjp-num" data-value="${tr.size}">${escapeHtml(String(tr.size))}</td>
                 <td class="vjp-mono" data-value="${tr.exitTime - tr.entryTime}">${escapeHtml(hold)}</td>
-                <td class="vjp-mono vjp-num ${isWin ? 'is-pos' : 'is-neg'}" data-value="${tr.netPnl}">${escapeHtml(formatSignedUsd(tr.netPnl))}</td>
+                <td class="vjp-mono vjp-num ${pnlClass}" data-value="${tr.netPnl}">${escapeHtml(formatSignedUsd(tr.netPnl))}</td>
                 <td class="vjp-note-cell">
                   <div class="vjp-note-preview" title="${escapeHtml(noteText)}">${escapeHtml(noteText || '--')}</div>
                   ${

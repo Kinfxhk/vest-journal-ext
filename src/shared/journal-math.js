@@ -32,14 +32,29 @@ export function formatHoldDuration(entryMs, exitMs) {
   return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
 }
 
-/** Format USD PnL with explicit sign, e.g. "+$420.50" or "-$185.00". */
+/** Classify PnL polarity: 'pos' (> 0), 'neg' (< 0), or 'flat' (=== 0). */
+export function getPnlPolarity(val) {
+  const n = Number(val) || 0;
+  if (n > 0) return 'pos';
+  if (n < 0) return 'neg';
+  return 'flat';
+}
+
+/** CSS class for PnL value: 'is-pos', 'is-neg', or 'is-flat'. */
+export function getPnlClass(val) {
+  return `is-${getPnlPolarity(val)}`;
+}
+
+/** Format USD PnL with explicit sign, e.g. "+$420.50", "-$185.00", or "$0.00" for breakeven. */
 export function formatSignedUsd(val, decimals = 2) {
   const n = Number(val) || 0;
   const abs = Math.abs(n).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  return n >= 0 ? `+$${abs}` : `-$${abs}`;
+  if (n > 0) return `+$${abs}`;
+  if (n < 0) return `-$${abs}`;
+  return `$${abs}`;
 }
 
 /** Format price with appropriate precision based on magnitude. */
@@ -56,6 +71,7 @@ export function computeJournalStats(trades = [], referenceDateStr = null) {
   const list = Array.isArray(trades) ? trades : [];
   let wins = 0;
   let losses = 0;
+  let breakevens = 0;
   let longTotal = 0;
   let longWins = 0;
   let shortTotal = 0;
@@ -77,6 +93,8 @@ export function computeJournalStats(trades = [], referenceDateStr = null) {
     } else if (pnl < 0) {
       losses += 1;
       grossLoss += Math.abs(pnl);
+    } else {
+      breakevens += 1;
     }
 
     const side = String(tr.side || '').toUpperCase();
@@ -131,6 +149,7 @@ export function computeJournalStats(trades = [], referenceDateStr = null) {
     total,
     wins,
     losses,
+    breakevens,
     winRate,
     longTotal,
     longWins,

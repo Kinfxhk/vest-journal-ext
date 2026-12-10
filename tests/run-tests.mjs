@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ABOUT_CREDITS, DEFAULT_THEME, STORAGE_KEYS } from '../src/shared/constants.js';
+import { ABOUT_CREDITS, DEFAULT_THEME, EXT_VERSION, STORAGE_KEYS } from '../src/shared/constants.js';
 import { t } from '../src/shared/i18n.js';
 import { getThemeLabel, normalizeThemeId, THEME_IDS, THEMES } from '../src/shared/themes.js';
 import {
@@ -21,6 +21,8 @@ import {
   formatHoldDuration,
   formatPrice,
   formatSignedUsd,
+  getPnlClass,
+  getPnlPolarity,
 } from '../src/shared/journal-math.js';
 import { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } from '../src/shared/demo-data.js';
 import { computeReplayGeometry, renderCandlestickReplaySvg } from '../src/shared/candlestick-replay.js';
@@ -28,15 +30,22 @@ import { renderAnalyticsStrip, renderDonutRing } from '../src/ui/svg-charts.js';
 import { renderPnlCalendar } from '../src/ui/pnl-calendar.js';
 import { renderTradeTableShell } from '../src/ui/trade-table.js';
 import { renderDynamicIslandHtml } from '../src/ui/dynamic-island.js';
-import { normalizeVestPayload } from '../src/content/vest-readonly-client.js';
+import { renderLocaleToggleHtml, renderRefreshButtonHtml } from '../src/ui/journal-modal.js';
+import {
+  getTradeKey,
+  isIgnoredVestUrl,
+  loadLocalJournalState,
+  mergeTrades,
+  normalizeVestPayload,
+  requestTradeHistoryRefresh,
+  sanitizeCachedTrades,
+} from '../src/content/vest-readonly-client.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-let passed = 0;
+const queue = [];
 
 function test(name, fn) {
-  fn();
-  passed += 1;
-  console.log(`  PASS  ${name}`);
+  queue.push([name, fn]);
 }
 
 console.log('Running Vest Journal Pro test suite...');
@@ -335,5 +344,183 @@ test('themes: 8 curated themes with bilingual labels, zero emojis, CSS tokens & 
   const clientSrc = readFileSync(join(ROOT, 'src/content/vest-readonly-client.js'), 'utf8');
   assert.ok(clientSrc.includes('saveLocalTheme') && clientSrc.includes('STORAGE_KEYS.theme'));
 });
+
+test('v1.0.4 regression — language toggle UX: segmented 繁中 / EN highlights active locale', () => {
+  const zhHtml = renderLocaleToggleHtml('zh-HK');
+  assert.ok(zhHtml.includes('data-set-locale="zh-HK"') && zhHtml.includes('data-set-locale="en"'));
+  assert.match(zhHtml, /vjp-lang-opt is-active" data-set-locale="zh-HK" aria-pressed="true">繁中</);
+  assert.match(zhHtml, /vjp-lang-opt " data-set-locale="en" aria-pressed="false">EN</);
+
+  const enHtml = renderLocaleToggleHtml('en');
+  assert.match(enHtml, /vjp-lang-opt " data-set-locale="zh-HK" aria-pressed="false">繁中</);
+  assert.match(enHtml, /vjp-lang-opt is-active" data-set-locale="en" aria-pressed="true">EN</);
+});
+
+test('v1.0.4 regression — strict closed-trade filtering, endpoint guard, zero-price & fallback PnL', () => {
+  // Open-position / open-order endpoints are ignored
+  assert.equal(isIgnoredVestUrl('https://api-gateway.hz.vestmarkets.com/v3/positions/opened'), true);
+  assert.equal(isIgnoredVestUrl('https://api-gateway.hz.vestmarkets.com/v3/opened-orders'), true);
+  assert.equal(isIgnoredVestUrl('https://api-gateway.hz.vestmarkets.com/v3/orders/open?symbol=BTC-PERP'), true);
+  assert.equal(isIgnoredVestUrl('https://api-gateway.hz.vestmarkets.com/v3/open-positions'), true);
+  assert.equal(isIgnoredVestUrl('https://api-gateway.hz.vestmarkets.com/v3/positions/history'), false);
+  assert.equal(isIgnoredVestUrl('https://api-gateway.hz.vestmarkets.com/v3/positions/closed'), false);
+
+  const openPayload = {
+    positions: [
+      { id: 'op1', symbol: 'BTC-PERP', side: 'LONG', entryPrice: 97000, exitPrice: 97500, entryTime: 1000, exitTime: 2000, size: 1, realizedPnl: 500 },
+    ],
+  };
+  assert.equal(
+    normalizeVestPayload(openPayload, { url: 'https://api-gateway.hz.vestmarkets.com/v3/positions/opened' }).length,
+    0,
+    'open-positions endpoint must never produce closed trades'
+  );
+
+  // Reject zero/negative prices, OPEN status, and updatedAt-only timestamps
+  const mixed = normalizeVestPayload({
+    positions: [
+      { id: 'bad-zero-exit', symbol: 'BTC-PERP', side: 'LONG', entryPrice: 97000, exitPrice: 0, entryTime: 1000, exitTime: 2000, size: 1 },
+      { id: 'bad-zero-entry', symbol: 'BTC-PERP', side: 'LONG', entryPrice: 0, exitPrice: 97000, entryTime: 1000, exitTime: 2000, size: 1 },
+      { id: 'bad-open-status', symbol: 'ETH-PERP', side: 'LONG', status: 'OPEN', entryPrice: 3500, exitPrice: 3600, entryTime: 1000, exitTime: 2000, size: 1 },
+      { id: 'bad-is-open', symbol: 'ETH-PERP', side: 'LONG', isOpen: true, entryPrice: 3500, exitPrice: 3600, entryTime: 1000, exitTime: 2000, size: 1 },
+      { id: 'bad-updated-only', symbol: 'SOL-PERP', side: 'LONG', entryPrice: 200, exitPrice: 210, opened_at: 1000, updated_at: 2000, size: 5 },
+      // Genuine closed trades missing realizedPnl -> fallback PnL calculation
+      { id: 'good-long-fallback', symbol: 'BTC-PERP', side: 'LONG', status: 'CLOSED', entryPrice: 97000, exitPrice: 97500, entryTime: 1_796_700_000_000, exitTime: 1_796_703_600_000, size: 0.5 },
+      { id: 'good-short-fallback', symbol: 'ETH-PERP', side: 'SHORT', status: 'CLOSED', entryPrice: 3600, exitPrice: 3500, entryTime: 1_796_700_000_000, exitTime: 1_796_707_200_000, size: 2 },
+    ],
+  });
+  assert.equal(mixed.length, 2);
+  const longTr = mixed.find((r) => r.id === 'good-long-fallback');
+  const shortTr = mixed.find((r) => r.id === 'good-short-fallback');
+  assert.equal(longTr.netPnl, 250, 'LONG fallback PnL = (97500 - 97000) * 0.5');
+  assert.equal(shortTr.netPnl, 200, 'SHORT fallback PnL = (3500 - 3600) * 2 * -1');
+});
+
+test('v1.0.4 regression — consistent breakeven (pnl === 0) semantics across math, table, calendar & replay', () => {
+  assert.equal(formatSignedUsd(0), '$0.00');
+  assert.equal(getPnlPolarity(0), 'flat');
+  assert.equal(getPnlClass(0), 'is-flat');
+  assert.equal(getPnlClass(10), 'is-pos');
+  assert.equal(getPnlClass(-10), 'is-neg');
+
+  const beTrade = {
+    id: 'be-1',
+    symbol: 'BTC-PERP',
+    side: 'LONG',
+    entryTime: 1_796_700_000_000,
+    exitTime: 1_796_703_600_000,
+    entryPrice: 97000,
+    exitPrice: 97000,
+    size: 1,
+    netPnl: 0,
+    dateStr: '2026-12-08',
+  };
+  const stats = computeJournalStats([beTrade], '2026-12-08');
+  assert.equal(stats.wins, 0);
+  assert.equal(stats.losses, 0);
+  assert.equal(stats.breakevens, 1);
+  assert.equal(stats.winRate, 0);
+
+  const table = renderTradeTableShell([beTrade], { symbols: ['BTC-PERP'], locale: 'en' });
+  assert.ok(table.includes('is-flat') && table.includes('$0.00'));
+
+  const cal = renderPnlCalendar({ year: 2026, month: 11, dailyMap: stats.dailyMap, locale: 'en' });
+  assert.ok(cal.includes('vjp-cal-pnl is-flat'));
+
+  const svg = renderCandlestickReplaySvg(beTrade, { locale: 'en' });
+  assert.ok(svg.includes('stroke="var(--vjp-muted, #7c879b)"'), 'breakeven replay line must use neutral muted color');
+});
+
+test('v1.0.4 regression — upsert merge preserves prior history & sanitizes corrupted cache on load', async () => {
+  const existing = [
+    { id: 't1', symbol: 'BTC-PERP', side: 'LONG', entryTime: 1_796_700_000_000, exitTime: 1_796_701_000_000, entryPrice: 96000, exitPrice: 96500, size: 1, netPnl: 500, note: 'good setup', tags: ['A+'] },
+    { id: 'corrupt-1', symbol: 'ETH-PERP', side: 'LONG', entryTime: 1_796_700_000_000, exitTime: 1_796_702_000_000, entryPrice: 3500, exitPrice: 0, size: 1, netPnl: 0 },
+  ];
+  const incoming = [
+    { id: 't1', symbol: 'BTC-PERP', side: 'LONG', entryTime: 1_796_700_000_000, exitTime: 1_796_701_000_000, entryPrice: 96000, exitPrice: 96500, size: 1, netPnl: 505 },
+    { id: 't2', symbol: 'SOL-PERP', side: 'SHORT', entryTime: 1_796_703_000_000, exitTime: 1_796_704_000_000, entryPrice: 220, exitPrice: 210, size: 10, netPnl: 100 },
+  ];
+
+  assert.equal(sanitizeCachedTrades(existing).length, 1, 'corrupted zero-exitPrice row must be stripped');
+  const merged = mergeTrades(existing, incoming);
+  assert.equal(merged.length, 2, 'upsert merge keeps prior t1 and adds t2 without wiping history');
+  assert.equal(merged[0].id, 't2', 'sorted newest first');
+  assert.equal(merged[1].id, 't1');
+  assert.equal(merged[1].netPnl, 505, 'matching trade updated with fresher fields');
+  assert.equal(merged[1].note, 'good setup', 'existing local note preserved on upsert');
+  assert.deepEqual(merged[1].tags, ['A+'], 'existing local tags preserved on upsert');
+  assert.ok(getTradeKey({ id: 'BTC-PERP-100', symbol: 'BTC-PERP', side: 'LONG', entryTime: 50, exitTime: 100 }).startsWith('sig:'));
+
+  // Verify loadLocalJournalState persists cleaned cache back to chrome.storage.local
+  const store = {
+    [STORAGE_KEYS.cachedTrades]: existing,
+  };
+  const prevChrome = globalThis.chrome;
+  let setCalls = 0;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        async get(keys) {
+          const out = {};
+          for (const k of keys) out[k] = store[k];
+          return out;
+        },
+        async set(patch) {
+          setCalls += 1;
+          Object.assign(store, patch);
+        },
+      },
+    },
+  };
+  try {
+    const loaded = await loadLocalJournalState();
+    assert.equal(loaded.cachedTrades.length, 1);
+    assert.equal(loaded.cachedTrades[0].id, 't1');
+    assert.equal(setCalls, 1, 'sanitized cache must be persisted back to storage on startup');
+    assert.equal(store[STORAGE_KEYS.cachedTrades].length, 1);
+  } finally {
+    globalThis.chrome = prevChrome;
+  }
+});
+
+test('v1.0.4 regression — 1-click read-only Refresh button, i18n & bridge flow', async () => {
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  for (const loc of ['zh-HK', 'en']) {
+    for (const k of ['refreshBtn', 'refreshing', 'refreshUpToDate', 'refreshSynced', 'refreshNoEndpoint', 'refreshFailed']) {
+      const val = t(loc, k);
+      assert.ok(val && val !== k, `missing refresh translation ${loc}.${k}`);
+      assert.equal(emojiRe.test(val), false, `emoji found in ${loc}.${k}`);
+    }
+  }
+
+  const idleZh = renderRefreshButtonHtml('zh-HK', false);
+  assert.ok(idleZh.includes('data-refresh-trades') && idleZh.includes('刷新紀錄') && !idleZh.includes('is-spinning'));
+  const spinEn = renderRefreshButtonHtml('en', true);
+  assert.ok(spinEn.includes('is-spinning') && spinEn.includes('disabled') && spinEn.includes('aria-busy="true"') && spinEn.includes('Refreshing...'));
+
+  const bridgeSrc = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+  assert.ok(bridgeSrc.includes("msg.type === 'refresh-trades'"), 'bridge listens for refresh-trades');
+  assert.ok(bridgeSrc.includes('refreshInFlight'), 'bridge guards against concurrent refresh spam');
+  assert.ok(bridgeSrc.includes("method: 'GET'"), 'bridge refresh uses explicit read-only GET');
+
+  const noBridge = await requestTradeHistoryRefresh();
+  assert.equal(noBridge.ok, false);
+  assert.equal(noBridge.reason, 'bridge_unavailable');
+});
+
+test('v1.0.4 version consistency across manifest.json, package.json & constants.js', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(manifest.version, '1.0.4');
+  assert.equal(pkg.version, '1.0.4');
+  assert.equal(EXT_VERSION, '1.0.4');
+});
+
+let passed = 0;
+for (const [name, fn] of queue) {
+  await fn();
+  passed += 1;
+  console.log(`  PASS  ${name}`);
+}
 
 console.log(`\nAll ${passed} tests passed (100%).`);

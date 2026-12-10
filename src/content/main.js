@@ -6,7 +6,9 @@ import { mountVestJournalApp } from '../ui/journal-modal.js';
 import {
   injectReadOnlyBridge,
   loadLocalJournalState,
+  mergeTrades,
   requestLiveChartHighlight,
+  requestTradeHistoryRefresh,
   saveLocalCachedTrades,
   saveLocalDemoDismissed,
   saveLocalLocale,
@@ -18,20 +20,29 @@ import {
   if (document.querySelector('[data-vjp-ui="1"]')) return;
 
   // The bridge installs at document_start (before Vest's SPA boots), so the very
-  // first account / position / fills requests are observed. The UI mounts later,
-  // once <body> exists — anything captured in between is queued.
+  // first closed-position / fills history requests are observed. The UI mounts later,
+  // once <body> exists — anything captured in between is queued and merged once cache loads.
   let app = null;
-  let pendingTrades = null;
+  let stateLoaded = false;
+  let liveTrades = [];
+  let hasLiveSession = false;
+  const pendingBatches = [];
 
   function onObservedTrades(observedTrades) {
     if (!observedTrades || observedTrades.length === 0) return;
-    saveLocalCachedTrades(observedTrades);
-    if (!app) {
-      pendingTrades = observedTrades;
+    if (!stateLoaded) {
+      pendingBatches.push(observedTrades);
       return;
     }
-    app.setTrades(observedTrades, { isDemo: false });
-    app.toast(String(observedTrades.length));
+    const prevCount = liveTrades.length;
+    liveTrades = mergeTrades(liveTrades, observedTrades);
+    saveLocalCachedTrades(liveTrades);
+    hasLiveSession = liveTrades.length > 0;
+    if (app) {
+      app.setTrades(liveTrades, { isDemo: false });
+      const added = Math.max(0, liveTrades.length - prevCount);
+      app.toast(String(added > 0 ? added : observedTrades.length));
+    }
   }
 
   injectReadOnlyBridge(onObservedTrades);
@@ -52,9 +63,43 @@ import {
   });
 
   const saved = await loadLocalJournalState();
-  const hasLiveCache = saved.cachedTrades.length > 0;
-  const initialTrades = hasLiveCache ? saved.cachedTrades : saved.demoDismissed ? [] : DEMO_TRADES;
-  const isDemo = !hasLiveCache && !saved.demoDismissed;
+  liveTrades = saved.cachedTrades;
+  stateLoaded = true;
+  if (pendingBatches.length > 0) {
+    for (const batch of pendingBatches) {
+      liveTrades = mergeTrades(liveTrades, batch);
+    }
+    pendingBatches.length = 0;
+    saveLocalCachedTrades(liveTrades);
+  }
+
+  hasLiveSession = liveTrades.length > 0;
+  const initialTrades = hasLiveSession ? liveTrades : saved.demoDismissed ? [] : DEMO_TRADES;
+  const isDemo = !hasLiveSession && !saved.demoDismissed;
+
+  async function handleRefreshTrades() {
+    const latestSaved = await loadLocalJournalState();
+    if (latestSaved.cachedTrades.length > 0) {
+      liveTrades = mergeTrades(liveTrades, latestSaved.cachedTrades);
+    }
+    const res = await requestTradeHistoryRefresh();
+    if (res.ok) {
+      const prevCount = liveTrades.length;
+      if (res.trades.length > 0) {
+        liveTrades = mergeTrades(liveTrades, res.trades);
+        await saveLocalCachedTrades(liveTrades);
+        hasLiveSession = liveTrades.length > 0;
+        if (app) app.setTrades(liveTrades, { isDemo: false });
+      }
+      const added = Math.max(0, liveTrades.length - prevCount);
+      return { ok: true, added, total: liveTrades.length };
+    }
+    if (liveTrades.length > 0 && app) {
+      hasLiveSession = true;
+      app.setTrades(liveTrades, { isDemo: false });
+    }
+    return { ok: false, reason: res.reason || 'no_captured_endpoint', total: liveTrades.length };
+  }
 
   app = mountVestJournalApp({
     root: document.body,
@@ -64,8 +109,8 @@ import {
     theme: saved.theme,
     isDemo,
     demoDismissed: saved.demoDismissed,
-    nowMs: hasLiveCache ? Date.now() : DEMO_REFERENCE_NOW_MS,
-    referenceDate: hasLiveCache ? null : DEMO_REFERENCE_DATE,
+    nowMs: hasLiveSession ? Date.now() : DEMO_REFERENCE_NOW_MS,
+    referenceDate: hasLiveSession ? null : DEMO_REFERENCE_DATE,
     openOnMount: false,
     onSaveNote: saveLocalNote,
     onLocaleChange: saveLocalLocale,
@@ -73,16 +118,12 @@ import {
     onClearDemo: () => saveLocalDemoDismissed(true),
     onRestoreDemo: () => saveLocalDemoDismissed(false),
     onTradeSelect: (trade) => requestLiveChartHighlight(trade),
+    onRefreshTrades: handleRefreshTrades,
   });
-
-  if (pendingTrades) {
-    app.setTrades(pendingTrades, { isDemo: false });
-    pendingTrades = null;
-  }
 
   // Refresh Dynamic Island Red Folder countdown every 30s in live mode
   setInterval(() => {
-    if (hasLiveCache) app.tick(Date.now());
+    if (hasLiveSession) app.tick(Date.now());
   }, 30_000);
 
   // Allow extension popup to open the Journal modal

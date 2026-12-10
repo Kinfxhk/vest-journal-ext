@@ -3,7 +3,7 @@
 // Zero trading/order buttons.
 
 import { t } from '../shared/i18n.js';
-import { formatSignedUsd } from '../shared/journal-math.js';
+import { formatSignedUsd, getPnlClass } from '../shared/journal-math.js';
 import { formatCountdownCompact, getNextRedFolder } from '../shared/market-calendar.js';
 import { getThemeMeta } from '../shared/themes.js';
 
@@ -27,7 +27,7 @@ export function renderDynamicIslandHtml({
     ? `${nextRf.short} ${formatCountdownCompact(nextRf.msUntil)}`
     : t(locale, 'islandNoRf');
   const rfDanger = nextRf && nextRf.msUntil <= 30 * 60_000;
-  const pnlPos = stats.todayPnl >= 0;
+  const pnlClass = getPnlClass(stats.todayPnl);
   const themeMeta = getThemeMeta(theme);
 
   return `
@@ -43,7 +43,7 @@ export function renderDynamicIslandHtml({
       <div class="vjp-island-sep"></div>
       <div class="vjp-island-metric">
         <span class="vjp-island-k">${escapeHtml(t(locale, 'islandTodayPnl'))}</span>
-        <span class="vjp-island-v ${pnlPos ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(stats.todayPnl))}</span>
+        <span class="vjp-island-v ${pnlClass}">${escapeHtml(formatSignedUsd(stats.todayPnl))}</span>
       </div>
       <div class="vjp-island-sep"></div>
       <div class="vjp-island-metric">

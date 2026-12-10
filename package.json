@@ -1,6 +1,6 @@
 {
   "name": "vest-journal-ext",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "description": "Vest Journal Pro (by KINFX) - 100% read-only Chrome MV3 trade journal, PnL calendar & candlestick replay extension for Vest Markets.",
   "private": true,
   "type": "module",

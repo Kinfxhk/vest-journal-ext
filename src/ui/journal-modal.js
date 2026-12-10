@@ -11,6 +11,7 @@ import {
   formatHoldDuration,
   formatPrice,
   formatSignedUsd,
+  getPnlClass,
 } from '../shared/journal-math.js';
 import { computeReplayGeometry, getReplayBarCount, renderCandlestickReplaySvg, REPLAY_PAD } from '../shared/candlestick-replay.js';
 import { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } from '../shared/demo-data.js';
@@ -37,6 +38,27 @@ const CROSSHAIR_HTML = `
     <div class="vjp-crosshair-y"></div>
   </div>
 `;
+
+export function renderLocaleToggleHtml(locale) {
+  const isZh = locale !== 'en';
+  return `
+    <div class="vjp-lang-seg" role="group" aria-label="${escapeHtml(t(locale, 'langLabel'))}">
+      <button type="button" class="vjp-lang-opt ${isZh ? 'is-active' : ''}" data-set-locale="zh-HK" aria-pressed="${isZh ? 'true' : 'false'}">繁中</button>
+      <button type="button" class="vjp-lang-opt ${!isZh ? 'is-active' : ''}" data-set-locale="en" aria-pressed="${!isZh ? 'true' : 'false'}">EN</button>
+    </div>
+  `;
+}
+
+export function renderRefreshButtonHtml(locale, isRefreshing = false) {
+  const label = t(locale, isRefreshing ? 'refreshing' : 'refreshBtn');
+  return `
+    <button type="button" class="vjp-btn-ghost vjp-refresh-btn ${isRefreshing ? 'is-spinning' : ''}" data-refresh-trades title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" ${isRefreshing ? 'disabled aria-busy="true"' : ''}>
+      <svg class="vjp-refresh-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.9h-2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+  `;
+}
 
 function renderThemePopoverHtml(popoverId, activeThemeId, locale) {
   const activeId = normalizeThemeId(activeThemeId);
@@ -82,6 +104,7 @@ export function mountVestJournalApp({
   onTradeSelect = async () => ({ liveSynced: false }),
   onClearDemo = async () => {},
   onRestoreDemo = async () => {},
+  onRefreshTrades = null,
 } = {}) {
   const state = {
     trades: [...trades],
@@ -98,6 +121,8 @@ export function mountVestJournalApp({
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
     saveToast: false,
+    isRefreshing: false,
+    lastRefreshAt: 0,
     chartViews: new Map(), // tradeId -> { start, count, yZoom, yPan }
     toastText: '',
   };
@@ -210,7 +235,7 @@ export function mountVestJournalApp({
       `;
     }
 
-    const isWin = Number(selectedTrade.netPnl) >= 0;
+    const pnlClass = getPnlClass(selectedTrade.netPnl);
     const saved = state.notesMap[selectedTrade.id] || {};
     const noteVal = saved.note ?? selectedTrade.note ?? '';
     const tagsVal = (saved.tags ?? selectedTrade.tags ?? []).join(', ');
@@ -224,7 +249,7 @@ export function mountVestJournalApp({
             <span class="vjp-pane-title">${escapeHtml(t(state.locale, 'replayTitle'))}</span>
             <span class="vjp-mono vjp-replay-sym">${escapeHtml(selectedTrade.symbol)}</span>
             <span class="vjp-side-tag ${selectedTrade.side === 'LONG' ? 'is-long' : 'is-short'}">${escapeHtml(selectedTrade.side)}</span>
-            <span class="vjp-mono vjp-replay-pnl ${isWin ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(selectedTrade.netPnl))}</span>
+            <span class="vjp-mono vjp-replay-pnl ${pnlClass}">${escapeHtml(formatSignedUsd(selectedTrade.netPnl))}</span>
           </div>
           <div class="vjp-replay-badges">
             <span class="vjp-status-pill ${liveSynced ? 'is-live' : ''}">
@@ -289,11 +314,12 @@ export function mountVestJournalApp({
                 ? `<button type="button" class="vjp-btn-ghost vjp-demo-clear" data-clear-demo title="${escapeHtml(t(state.locale, 'clearDemo'))}">${escapeHtml(t(state.locale, 'clearDemo'))}</button>`
                 : ''
             }
+            ${renderRefreshButtonHtml(state.locale, state.isRefreshing)}
             <button type="button" class="vjp-btn-ghost vjp-theme-trigger" popovertarget="vjp-dialog-theme-popover" title="${escapeHtml(t(state.locale, 'themeBtn'))}">
               <span class="vjp-swatch-dot ${activeTheme.glass ? 'is-glass' : ''}" style="--sw-bg:${activeTheme.swatchBg};--sw-ac:${activeTheme.swatchAccent};--sw-bd:${activeTheme.swatchBorder};" aria-hidden="true"></span>
               <span>${escapeHtml(activeThemeLabel)}</span>
             </button>
-            <button type="button" class="vjp-btn-ghost" data-toggle-locale>${state.locale === 'zh-HK' ? 'EN' : '繁中'}</button>
+            ${renderLocaleToggleHtml(state.locale)}
             <button type="button" class="vjp-btn-ghost" popovertarget="vjp-about-popover">${escapeHtml(t(state.locale, 'about'))}</button>
             <button type="button" class="vjp-btn-close" data-close-dialog aria-label="${escapeHtml(t(state.locale, 'close'))}">&times;</button>
           </div>
@@ -623,6 +649,36 @@ export function mountVestJournalApp({
       return;
     }
 
+    if (e.target.closest('[data-refresh-trades]')) {
+      if (state.isRefreshing || Date.now() - state.lastRefreshAt < 1200) return;
+      if (typeof onRefreshTrades !== 'function') {
+        showToast(t(state.locale, 'refreshNoEndpoint'));
+        return;
+      }
+      state.isRefreshing = true;
+      renderDialog();
+      let res = null;
+      try {
+        res = await onRefreshTrades();
+      } catch {
+        res = { ok: false, reason: 'fetch_error' };
+      } finally {
+        state.isRefreshing = false;
+        state.lastRefreshAt = Date.now();
+        renderAll();
+      }
+      if (res?.ok && res.added > 0) {
+        showToast(t(state.locale, 'refreshSynced').replace('{n}', String(res.added)));
+      } else if (res?.ok) {
+        showToast(t(state.locale, 'refreshUpToDate'));
+      } else if (res?.reason === 'no_captured_endpoint' || res?.reason === 'bridge_unavailable') {
+        showToast(t(state.locale, 'refreshNoEndpoint'));
+      } else if (res?.reason !== 'in_flight') {
+        showToast(t(state.locale, 'refreshFailed'));
+      }
+      return;
+    }
+
     const themeOpt = e.target.closest('[data-select-theme]');
     if (themeOpt) {
       const pop = dialog.querySelector('#vjp-dialog-theme-popover');
@@ -633,10 +689,14 @@ export function mountVestJournalApp({
       return;
     }
 
-    if (e.target.closest('[data-toggle-locale]')) {
-      state.locale = state.locale === 'zh-HK' ? 'en' : 'zh-HK';
-      await onLocaleChange(state.locale);
-      renderAll();
+    const localeBtn = e.target.closest('[data-set-locale]');
+    if (localeBtn) {
+      const nextLocale = localeBtn.dataset.setLocale === 'en' ? 'en' : 'zh-HK';
+      if (nextLocale !== state.locale) {
+        state.locale = nextLocale;
+        await onLocaleChange(state.locale);
+        renderAll();
+      }
       return;
     }
 

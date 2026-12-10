@@ -1,7 +1,7 @@
 // Interactive Monthly PnL Calendar with US Market Holidays, Early Closes & Red Folder news badges.
 
 import { t } from '../shared/i18n.js';
-import { formatSignedUsd } from '../shared/journal-math.js';
+import { formatSignedUsd, getPnlClass } from '../shared/journal-math.js';
 import { getHolidayForDate, getRedFoldersForDate } from '../shared/market-calendar.js';
 
 function escapeHtml(s) {
@@ -62,7 +62,7 @@ export function renderPnlCalendar({
 
     const pnlHtml =
       rec && rec.trades > 0
-        ? `<div class="vjp-cal-pnl ${rec.netPnl >= 0 ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(rec.netPnl, 0))}</div>
+        ? `<div class="vjp-cal-pnl ${getPnlClass(rec.netPnl)}">${escapeHtml(formatSignedUsd(rec.netPnl, 0))}</div>
            <div class="vjp-cal-cnt">${rec.trades}${escapeHtml(t(locale, 'calTradesUnit'))}</div>`
         : '<div class="vjp-cal-pnl is-flat">--</div>';
 

@@ -9,7 +9,7 @@
 // `view = { start, count, yZoom, yPan }` and re-render on interaction.
 
 import { generateTradeCandles } from './demo-data.js';
-import { formatHktDateTime, formatPrice, formatSignedUsd, toHktDateStr } from './journal-math.js';
+import { formatHktDateTime, formatPrice, formatSignedUsd, getPnlPolarity, toHktDateStr } from './journal-math.js';
 import { getRedFoldersForDate, parseHktEpochMs } from './market-calendar.js';
 
 /** Plot geometry, shared with the interaction controller (pixel <-> bar mapping). */
@@ -100,11 +100,21 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   const { candles, entryBarIndex, exitBarIndex, total, start, count, end, minP, maxP, plotW, plotH, pad, isVisible } = geo;
   const { xForIdx, yForPrice } = geo;
 
-  const isWin = Number(trade.netPnl) >= 0;
-  const lineColor = isWin ? 'var(--vjp-pos, #10b981)' : 'var(--vjp-neg, #ef4444)';
-  const zoneFill = isWin ? 'var(--vjp-zone-pos, rgba(16, 185, 129, 0.08))' : 'var(--vjp-zone-neg, rgba(239, 68, 68, 0.08))';
+  const polarity = getPnlPolarity(trade.netPnl);
+  const lineColor =
+    polarity === 'pos'
+      ? 'var(--vjp-pos, #10b981)'
+      : polarity === 'neg'
+        ? 'var(--vjp-neg, #ef4444)'
+        : 'var(--vjp-muted, #7c879b)';
+  const zoneFill =
+    polarity === 'pos'
+      ? 'var(--vjp-zone-pos, rgba(16, 185, 129, 0.08))'
+      : polarity === 'neg'
+        ? 'var(--vjp-zone-neg, rgba(239, 68, 68, 0.08))'
+        : 'rgba(148, 163, 184, 0.08)';
   const entryColor = 'var(--vjp-accent, #3b82f6)';
-  const exitColor = isWin ? 'var(--vjp-pos, #10b981)' : 'var(--vjp-neg, #ef4444)';
+  const exitColor = lineColor;
 
   const parts = [];
   parts.push(
@@ -241,9 +251,21 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   if (isVisible(exitBarIndex)) {
     const exitPillX = clampNum(xx - exitPillW / 2, pad.left, width - pad.right - exitPillW);
     const exitPillY = xy > pad.top + 34 ? xy - 30 : xy + 12;
+    const exitPillBg =
+      polarity === 'pos'
+        ? 'var(--vjp-exit-win-bg, #0d221b)'
+        : polarity === 'neg'
+          ? 'var(--vjp-exit-loss-bg, #251215)'
+          : 'var(--vjp-pill-bg, #10141c)';
+    const exitPillText =
+      polarity === 'pos'
+        ? 'var(--vjp-exit-win-text, #f1f5f9)'
+        : polarity === 'neg'
+          ? 'var(--vjp-exit-loss-text, #f1f5f9)'
+          : 'var(--vjp-text-strong, #e2e8f0)';
     parts.push(
-      `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${isWin ? 'var(--vjp-exit-win-bg, #0d221b)' : 'var(--vjp-exit-loss-bg, #251215)'}" stroke="${exitColor}" stroke-width="1" />`,
-      `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="${isWin ? 'var(--vjp-exit-win-text, #f1f5f9)' : 'var(--vjp-exit-loss-text, #f1f5f9)'}" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
+      `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${exitPillBg}" stroke="${exitColor}" stroke-width="1" />`,
+      `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="${exitPillText}" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
     );
   }
 

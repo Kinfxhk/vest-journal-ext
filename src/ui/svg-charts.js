@@ -2,7 +2,7 @@
 // Pure HTML/SVG string builders (zero external charting library).
 
 import { t } from '../shared/i18n.js';
-import { formatSignedUsd } from '../shared/journal-math.js';
+import { formatSignedUsd, getPnlClass } from '../shared/journal-math.js';
 
 function escapeHtml(s) {
   return String(s)
@@ -98,20 +98,20 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
     .slice(0, 4)
     .map((s) => {
       const pct = Math.max(8, Math.round((Math.abs(s.netPnl) / maxAbsSym) * 100));
-      const pos = s.netPnl >= 0;
+      const pnlClass = getPnlClass(s.netPnl);
       return `
         <div class="vjp-sym-row">
           <span class="vjp-sym-name">${escapeHtml(s.symbol.replace('-PERP', ''))}</span>
           <div class="vjp-sym-track">
-            <div class="vjp-sym-fill ${pos ? 'is-pos' : 'is-neg'}" style="width:${pct}%"></div>
+            <div class="vjp-sym-fill ${pnlClass}" style="width:${pct}%"></div>
           </div>
-          <span class="vjp-sym-val ${pos ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(s.netPnl, 0))}</span>
+          <span class="vjp-sym-val ${pnlClass}">${escapeHtml(formatSignedUsd(s.netPnl, 0))}</span>
         </div>
       `;
     })
     .join('');
 
-  const netPos = stats.netPnl >= 0;
+  const netPnlClass = getPnlClass(stats.netPnl);
   return `
     <section class="vjp-analytics-strip" aria-label="Performance Statistics">
       ${overallRing}
@@ -121,7 +121,7 @@ export function renderAnalyticsStrip(stats, locale = 'zh-HK') {
       <div class="vjp-summary-cell">
         <div class="vjp-summary-head">
           <span class="vjp-ring-label">${escapeHtml(t(locale, 'statsNetPnl'))}</span>
-          <span class="vjp-net-pnl ${netPos ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(stats.netPnl))}</span>
+          <span class="vjp-net-pnl ${netPnlClass}">${escapeHtml(formatSignedUsd(stats.netPnl))}</span>
         </div>
         <div class="vjp-sym-list">${symRows}</div>
       </div>

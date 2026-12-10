@@ -45,14 +45,29 @@ function formatHoldDuration(entryMs, exitMs) {
   return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
 }
 
-/** Format USD PnL with explicit sign, e.g. "+$420.50" or "-$185.00". */
+/** Classify PnL polarity: 'pos' (> 0), 'neg' (< 0), or 'flat' (=== 0). */
+function getPnlPolarity(val) {
+  const n = Number(val) || 0;
+  if (n > 0) return 'pos';
+  if (n < 0) return 'neg';
+  return 'flat';
+}
+
+/** CSS class for PnL value: 'is-pos', 'is-neg', or 'is-flat'. */
+function getPnlClass(val) {
+  return `is-${getPnlPolarity(val)}`;
+}
+
+/** Format USD PnL with explicit sign, e.g. "+$420.50", "-$185.00", or "$0.00" for breakeven. */
 function formatSignedUsd(val, decimals = 2) {
   const n = Number(val) || 0;
   const abs = Math.abs(n).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  return n >= 0 ? `+$${abs}` : `-$${abs}`;
+  if (n > 0) return `+$${abs}`;
+  if (n < 0) return `-$${abs}`;
+  return `$${abs}`;
 }
 
 /** Format price with appropriate precision based on magnitude. */
@@ -69,6 +84,7 @@ function computeJournalStats(trades = [], referenceDateStr = null) {
   const list = Array.isArray(trades) ? trades : [];
   let wins = 0;
   let losses = 0;
+  let breakevens = 0;
   let longTotal = 0;
   let longWins = 0;
   let shortTotal = 0;
@@ -90,6 +106,8 @@ function computeJournalStats(trades = [], referenceDateStr = null) {
     } else if (pnl < 0) {
       losses += 1;
       grossLoss += Math.abs(pnl);
+    } else {
+      breakevens += 1;
     }
 
     const side = String(tr.side || '').toUpperCase();
@@ -144,6 +162,7 @@ function computeJournalStats(trades = [], referenceDateStr = null) {
     total,
     wins,
     losses,
+    breakevens,
     winRate,
     longTotal,
     longWins,
@@ -189,7 +208,7 @@ function filterTrades(trades = [], filters = {}, notesMap = {}) {
   });
 }
 
-return { toHktDateStr, formatHktDateTime, formatHoldDuration, formatSignedUsd, formatPrice, computeJournalStats, filterTrades };
+return { toHktDateStr, formatHktDateTime, formatHoldDuration, getPnlPolarity, getPnlClass, formatSignedUsd, formatPrice, computeJournalStats, filterTrades };
 });
 __def("src/shared/demo-data.js", () => {
 // Realistic multi-week Vest perps demo trade history (Nov-Dec 2026) + deterministic OHLCV candle generator.
@@ -498,7 +517,7 @@ __def("src/shared/constants.js", () => {
 // Strictly 100% read-only: zero order/trade execution endpoints, zero telemetry.
 
 const EXT_NAME = 'Vest Journal Pro';
-const EXT_VERSION = '1.0.0';
+const EXT_VERSION = '1.0.4';
 const DEFAULT_LOCALE = 'zh-HK';
 const DEFAULT_THEME = 'terminal-slate';
 
@@ -546,6 +565,13 @@ const DICT = {
     islandExpand: '展開日誌',
     islandCollapse: '收合',
     close: '關閉',
+    langLabel: '介面語言',
+    refreshBtn: '刷新紀錄',
+    refreshing: '刷新中...',
+    refreshUpToDate: '已為最新紀錄',
+    refreshSynced: '已同步 {n} 筆新成交',
+    refreshNoEndpoint: '尚未擷取歷史端點，請先點擊 Vest「持倉歷史」分頁一次或重新整理頁面',
+    refreshFailed: '刷新失敗，請稍後再試',
     themeBtn: '外觀主題',
     themeTitle: '外觀主題設定',
     themeSubtitle: '即時切換終端配色與液態玻璃效果，自動儲存於本地。',
@@ -630,6 +656,13 @@ const DICT = {
     islandExpand: 'Open Journal',
     islandCollapse: 'Collapse',
     close: 'Close',
+    langLabel: 'Interface language',
+    refreshBtn: 'Refresh',
+    refreshing: 'Refreshing...',
+    refreshUpToDate: 'Already up to date',
+    refreshSynced: 'Synced {n} new trades',
+    refreshNoEndpoint: 'No history endpoint captured yet — open Vest Closed Positions tab once or reload the page',
+    refreshFailed: 'Refresh failed — please try again',
     themeBtn: 'Theme',
     themeTitle: 'Appearance & Theme',
     themeSubtitle: 'Switch terminal palette or Liquid Glass. Saved locally.',
@@ -932,7 +965,7 @@ __def("src/shared/candlestick-replay.js", () => {
 // `view = { start, count, yZoom, yPan }` and re-render on interaction.
 
 const { generateTradeCandles } = __req("src/shared/demo-data.js");
-const { formatHktDateTime, formatPrice, formatSignedUsd, toHktDateStr } = __req("src/shared/journal-math.js");
+const { formatHktDateTime, formatPrice, formatSignedUsd, getPnlPolarity, toHktDateStr } = __req("src/shared/journal-math.js");
 const { getRedFoldersForDate, parseHktEpochMs } = __req("src/shared/market-calendar.js");
 
 /** Plot geometry, shared with the interaction controller (pixel <-> bar mapping). */
@@ -1023,11 +1056,21 @@ function renderCandlestickReplaySvg(trade, { width = 840, height = 340, locale =
   const { candles, entryBarIndex, exitBarIndex, total, start, count, end, minP, maxP, plotW, plotH, pad, isVisible } = geo;
   const { xForIdx, yForPrice } = geo;
 
-  const isWin = Number(trade.netPnl) >= 0;
-  const lineColor = isWin ? 'var(--vjp-pos, #10b981)' : 'var(--vjp-neg, #ef4444)';
-  const zoneFill = isWin ? 'var(--vjp-zone-pos, rgba(16, 185, 129, 0.08))' : 'var(--vjp-zone-neg, rgba(239, 68, 68, 0.08))';
+  const polarity = getPnlPolarity(trade.netPnl);
+  const lineColor =
+    polarity === 'pos'
+      ? 'var(--vjp-pos, #10b981)'
+      : polarity === 'neg'
+        ? 'var(--vjp-neg, #ef4444)'
+        : 'var(--vjp-muted, #7c879b)';
+  const zoneFill =
+    polarity === 'pos'
+      ? 'var(--vjp-zone-pos, rgba(16, 185, 129, 0.08))'
+      : polarity === 'neg'
+        ? 'var(--vjp-zone-neg, rgba(239, 68, 68, 0.08))'
+        : 'rgba(148, 163, 184, 0.08)';
   const entryColor = 'var(--vjp-accent, #3b82f6)';
-  const exitColor = isWin ? 'var(--vjp-pos, #10b981)' : 'var(--vjp-neg, #ef4444)';
+  const exitColor = lineColor;
 
   const parts = [];
   parts.push(
@@ -1164,9 +1207,21 @@ function renderCandlestickReplaySvg(trade, { width = 840, height = 340, locale =
   if (isVisible(exitBarIndex)) {
     const exitPillX = clampNum(xx - exitPillW / 2, pad.left, width - pad.right - exitPillW);
     const exitPillY = xy > pad.top + 34 ? xy - 30 : xy + 12;
+    const exitPillBg =
+      polarity === 'pos'
+        ? 'var(--vjp-exit-win-bg, #0d221b)'
+        : polarity === 'neg'
+          ? 'var(--vjp-exit-loss-bg, #251215)'
+          : 'var(--vjp-pill-bg, #10141c)';
+    const exitPillText =
+      polarity === 'pos'
+        ? 'var(--vjp-exit-win-text, #f1f5f9)'
+        : polarity === 'neg'
+          ? 'var(--vjp-exit-loss-text, #f1f5f9)'
+          : 'var(--vjp-text-strong, #e2e8f0)';
     parts.push(
-      `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${isWin ? 'var(--vjp-exit-win-bg, #0d221b)' : 'var(--vjp-exit-loss-bg, #251215)'}" stroke="${exitColor}" stroke-width="1" />`,
-      `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="${isWin ? 'var(--vjp-exit-win-text, #f1f5f9)' : 'var(--vjp-exit-loss-text, #f1f5f9)'}" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
+      `<rect x="${exitPillX.toFixed(1)}" y="${exitPillY.toFixed(1)}" width="${exitPillW}" height="19" rx="3" fill="${exitPillBg}" stroke="${exitColor}" stroke-width="1" />`,
+      `<text x="${(exitPillX + exitPillW / 2).toFixed(1)}" y="${(exitPillY + 13).toFixed(1)}" text-anchor="middle" fill="${exitPillText}" font-size="10" font-weight="600" font-family="ui-monospace, monospace">${escapeXml(exitLabel)}</text>`
     );
   }
 
@@ -1195,7 +1250,7 @@ __def("src/ui/dynamic-island.js", () => {
 // Zero trading/order buttons.
 
 const { t } = __req("src/shared/i18n.js");
-const { formatSignedUsd } = __req("src/shared/journal-math.js");
+const { formatSignedUsd, getPnlClass } = __req("src/shared/journal-math.js");
 const { formatCountdownCompact, getNextRedFolder } = __req("src/shared/market-calendar.js");
 const { getThemeMeta } = __req("src/shared/themes.js");
 
@@ -1219,7 +1274,7 @@ function renderDynamicIslandHtml({
     ? `${nextRf.short} ${formatCountdownCompact(nextRf.msUntil)}`
     : t(locale, 'islandNoRf');
   const rfDanger = nextRf && nextRf.msUntil <= 30 * 60_000;
-  const pnlPos = stats.todayPnl >= 0;
+  const pnlClass = getPnlClass(stats.todayPnl);
   const themeMeta = getThemeMeta(theme);
 
   return `
@@ -1235,7 +1290,7 @@ function renderDynamicIslandHtml({
       <div class="vjp-island-sep"></div>
       <div class="vjp-island-metric">
         <span class="vjp-island-k">${escapeHtml(t(locale, 'islandTodayPnl'))}</span>
-        <span class="vjp-island-v ${pnlPos ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(stats.todayPnl))}</span>
+        <span class="vjp-island-v ${pnlClass}">${escapeHtml(formatSignedUsd(stats.todayPnl))}</span>
       </div>
       <div class="vjp-island-sep"></div>
       <div class="vjp-island-metric">
@@ -1272,7 +1327,7 @@ __def("src/ui/svg-charts.js", () => {
 // Pure HTML/SVG string builders (zero external charting library).
 
 const { t } = __req("src/shared/i18n.js");
-const { formatSignedUsd } = __req("src/shared/journal-math.js");
+const { formatSignedUsd, getPnlClass } = __req("src/shared/journal-math.js");
 
 function escapeHtml(s) {
   return String(s)
@@ -1368,20 +1423,20 @@ function renderAnalyticsStrip(stats, locale = 'zh-HK') {
     .slice(0, 4)
     .map((s) => {
       const pct = Math.max(8, Math.round((Math.abs(s.netPnl) / maxAbsSym) * 100));
-      const pos = s.netPnl >= 0;
+      const pnlClass = getPnlClass(s.netPnl);
       return `
         <div class="vjp-sym-row">
           <span class="vjp-sym-name">${escapeHtml(s.symbol.replace('-PERP', ''))}</span>
           <div class="vjp-sym-track">
-            <div class="vjp-sym-fill ${pos ? 'is-pos' : 'is-neg'}" style="width:${pct}%"></div>
+            <div class="vjp-sym-fill ${pnlClass}" style="width:${pct}%"></div>
           </div>
-          <span class="vjp-sym-val ${pos ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(s.netPnl, 0))}</span>
+          <span class="vjp-sym-val ${pnlClass}">${escapeHtml(formatSignedUsd(s.netPnl, 0))}</span>
         </div>
       `;
     })
     .join('');
 
-  const netPos = stats.netPnl >= 0;
+  const netPnlClass = getPnlClass(stats.netPnl);
   return `
     <section class="vjp-analytics-strip" aria-label="Performance Statistics">
       ${overallRing}
@@ -1391,7 +1446,7 @@ function renderAnalyticsStrip(stats, locale = 'zh-HK') {
       <div class="vjp-summary-cell">
         <div class="vjp-summary-head">
           <span class="vjp-ring-label">${escapeHtml(t(locale, 'statsNetPnl'))}</span>
-          <span class="vjp-net-pnl ${netPos ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(stats.netPnl))}</span>
+          <span class="vjp-net-pnl ${netPnlClass}">${escapeHtml(formatSignedUsd(stats.netPnl))}</span>
         </div>
         <div class="vjp-sym-list">${symRows}</div>
       </div>
@@ -1405,7 +1460,7 @@ __def("src/ui/pnl-calendar.js", () => {
 // Interactive Monthly PnL Calendar with US Market Holidays, Early Closes & Red Folder news badges.
 
 const { t } = __req("src/shared/i18n.js");
-const { formatSignedUsd } = __req("src/shared/journal-math.js");
+const { formatSignedUsd, getPnlClass } = __req("src/shared/journal-math.js");
 const { getHolidayForDate, getRedFoldersForDate } = __req("src/shared/market-calendar.js");
 
 function escapeHtml(s) {
@@ -1466,7 +1521,7 @@ function renderPnlCalendar({
 
     const pnlHtml =
       rec && rec.trades > 0
-        ? `<div class="vjp-cal-pnl ${rec.netPnl >= 0 ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(rec.netPnl, 0))}</div>
+        ? `<div class="vjp-cal-pnl ${getPnlClass(rec.netPnl)}">${escapeHtml(formatSignedUsd(rec.netPnl, 0))}</div>
            <div class="vjp-cal-cnt">${rec.trades}${escapeHtml(t(locale, 'calTradesUnit'))}</div>`
         : '<div class="vjp-cal-pnl is-flat">--</div>';
 
@@ -1514,7 +1569,7 @@ __def("src/ui/trade-table.js", () => {
 // - Reorders existing <tr> elements in <tbody> using moveBefore/appendChild without rebuilding tbody.
 
 const { t } = __req("src/shared/i18n.js");
-const { formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd } = __req("src/shared/journal-math.js");
+const { formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd, getPnlClass } = __req("src/shared/journal-math.js");
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -1538,7 +1593,7 @@ function renderTradeTableShell(trades, { symbols = [], filters = {}, notesMap = 
             const saved = notesMap[tr.id] || {};
             const noteText = saved.note ?? tr.note ?? '';
             const tags = saved.tags ?? tr.tags ?? [];
-            const isWin = Number(tr.netPnl) >= 0;
+            const pnlClass = getPnlClass(tr.netPnl);
             const hold = formatHoldDuration(tr.entryTime, tr.exitTime);
             const sideLabel = String(tr.side || '').toUpperCase();
 
@@ -1551,7 +1606,7 @@ function renderTradeTableShell(trades, { symbols = [], filters = {}, notesMap = 
                 <td class="vjp-mono vjp-num" data-value="${tr.exitPrice}">${escapeHtml(formatPrice(tr.exitPrice))}</td>
                 <td class="vjp-mono vjp-num" data-value="${tr.size}">${escapeHtml(String(tr.size))}</td>
                 <td class="vjp-mono" data-value="${tr.exitTime - tr.entryTime}">${escapeHtml(hold)}</td>
-                <td class="vjp-mono vjp-num ${isWin ? 'is-pos' : 'is-neg'}" data-value="${tr.netPnl}">${escapeHtml(formatSignedUsd(tr.netPnl))}</td>
+                <td class="vjp-mono vjp-num ${pnlClass}" data-value="${tr.netPnl}">${escapeHtml(formatSignedUsd(tr.netPnl))}</td>
                 <td class="vjp-note-cell">
                   <div class="vjp-note-preview" title="${escapeHtml(noteText)}">${escapeHtml(noteText || '--')}</div>
                   ${
@@ -1654,7 +1709,7 @@ __def("src/ui/journal-modal.js", () => {
 const { ABOUT_CREDITS, DEFAULT_LOCALE, DEFAULT_THEME, EXT_VERSION } = __req("src/shared/constants.js");
 const { t } = __req("src/shared/i18n.js");
 const { getThemeMeta, normalizeThemeId, THEMES } = __req("src/shared/themes.js");
-const { computeJournalStats, filterTrades, formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd } = __req("src/shared/journal-math.js");
+const { computeJournalStats, filterTrades, formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd, getPnlClass } = __req("src/shared/journal-math.js");
 const { computeReplayGeometry, getReplayBarCount, renderCandlestickReplaySvg, REPLAY_PAD } = __req("src/shared/candlestick-replay.js");
 const { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } = __req("src/shared/demo-data.js");
 const { renderDynamicIslandHtml } = __req("src/ui/dynamic-island.js");
@@ -1680,6 +1735,27 @@ const CROSSHAIR_HTML = `
     <div class="vjp-crosshair-y"></div>
   </div>
 `;
+
+function renderLocaleToggleHtml(locale) {
+  const isZh = locale !== 'en';
+  return `
+    <div class="vjp-lang-seg" role="group" aria-label="${escapeHtml(t(locale, 'langLabel'))}">
+      <button type="button" class="vjp-lang-opt ${isZh ? 'is-active' : ''}" data-set-locale="zh-HK" aria-pressed="${isZh ? 'true' : 'false'}">繁中</button>
+      <button type="button" class="vjp-lang-opt ${!isZh ? 'is-active' : ''}" data-set-locale="en" aria-pressed="${!isZh ? 'true' : 'false'}">EN</button>
+    </div>
+  `;
+}
+
+function renderRefreshButtonHtml(locale, isRefreshing = false) {
+  const label = t(locale, isRefreshing ? 'refreshing' : 'refreshBtn');
+  return `
+    <button type="button" class="vjp-btn-ghost vjp-refresh-btn ${isRefreshing ? 'is-spinning' : ''}" data-refresh-trades title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}" ${isRefreshing ? 'disabled aria-busy="true"' : ''}>
+      <svg class="vjp-refresh-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.9h-2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
+  `;
+}
 
 function renderThemePopoverHtml(popoverId, activeThemeId, locale) {
   const activeId = normalizeThemeId(activeThemeId);
@@ -1725,6 +1801,7 @@ function mountVestJournalApp({
   onTradeSelect = async () => ({ liveSynced: false }),
   onClearDemo = async () => {},
   onRestoreDemo = async () => {},
+  onRefreshTrades = null,
 } = {}) {
   const state = {
     trades: [...trades],
@@ -1741,6 +1818,8 @@ function mountVestJournalApp({
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
     saveToast: false,
+    isRefreshing: false,
+    lastRefreshAt: 0,
     chartViews: new Map(), // tradeId -> { start, count, yZoom, yPan }
     toastText: '',
   };
@@ -1853,7 +1932,7 @@ function mountVestJournalApp({
       `;
     }
 
-    const isWin = Number(selectedTrade.netPnl) >= 0;
+    const pnlClass = getPnlClass(selectedTrade.netPnl);
     const saved = state.notesMap[selectedTrade.id] || {};
     const noteVal = saved.note ?? selectedTrade.note ?? '';
     const tagsVal = (saved.tags ?? selectedTrade.tags ?? []).join(', ');
@@ -1867,7 +1946,7 @@ function mountVestJournalApp({
             <span class="vjp-pane-title">${escapeHtml(t(state.locale, 'replayTitle'))}</span>
             <span class="vjp-mono vjp-replay-sym">${escapeHtml(selectedTrade.symbol)}</span>
             <span class="vjp-side-tag ${selectedTrade.side === 'LONG' ? 'is-long' : 'is-short'}">${escapeHtml(selectedTrade.side)}</span>
-            <span class="vjp-mono vjp-replay-pnl ${isWin ? 'is-pos' : 'is-neg'}">${escapeHtml(formatSignedUsd(selectedTrade.netPnl))}</span>
+            <span class="vjp-mono vjp-replay-pnl ${pnlClass}">${escapeHtml(formatSignedUsd(selectedTrade.netPnl))}</span>
           </div>
           <div class="vjp-replay-badges">
             <span class="vjp-status-pill ${liveSynced ? 'is-live' : ''}">
@@ -1932,11 +2011,12 @@ function mountVestJournalApp({
                 ? `<button type="button" class="vjp-btn-ghost vjp-demo-clear" data-clear-demo title="${escapeHtml(t(state.locale, 'clearDemo'))}">${escapeHtml(t(state.locale, 'clearDemo'))}</button>`
                 : ''
             }
+            ${renderRefreshButtonHtml(state.locale, state.isRefreshing)}
             <button type="button" class="vjp-btn-ghost vjp-theme-trigger" popovertarget="vjp-dialog-theme-popover" title="${escapeHtml(t(state.locale, 'themeBtn'))}">
               <span class="vjp-swatch-dot ${activeTheme.glass ? 'is-glass' : ''}" style="--sw-bg:${activeTheme.swatchBg};--sw-ac:${activeTheme.swatchAccent};--sw-bd:${activeTheme.swatchBorder};" aria-hidden="true"></span>
               <span>${escapeHtml(activeThemeLabel)}</span>
             </button>
-            <button type="button" class="vjp-btn-ghost" data-toggle-locale>${state.locale === 'zh-HK' ? 'EN' : '繁中'}</button>
+            ${renderLocaleToggleHtml(state.locale)}
             <button type="button" class="vjp-btn-ghost" popovertarget="vjp-about-popover">${escapeHtml(t(state.locale, 'about'))}</button>
             <button type="button" class="vjp-btn-close" data-close-dialog aria-label="${escapeHtml(t(state.locale, 'close'))}">&times;</button>
           </div>
@@ -2266,6 +2346,36 @@ function mountVestJournalApp({
       return;
     }
 
+    if (e.target.closest('[data-refresh-trades]')) {
+      if (state.isRefreshing || Date.now() - state.lastRefreshAt < 1200) return;
+      if (typeof onRefreshTrades !== 'function') {
+        showToast(t(state.locale, 'refreshNoEndpoint'));
+        return;
+      }
+      state.isRefreshing = true;
+      renderDialog();
+      let res = null;
+      try {
+        res = await onRefreshTrades();
+      } catch {
+        res = { ok: false, reason: 'fetch_error' };
+      } finally {
+        state.isRefreshing = false;
+        state.lastRefreshAt = Date.now();
+        renderAll();
+      }
+      if (res?.ok && res.added > 0) {
+        showToast(t(state.locale, 'refreshSynced').replace('{n}', String(res.added)));
+      } else if (res?.ok) {
+        showToast(t(state.locale, 'refreshUpToDate'));
+      } else if (res?.reason === 'no_captured_endpoint' || res?.reason === 'bridge_unavailable') {
+        showToast(t(state.locale, 'refreshNoEndpoint'));
+      } else if (res?.reason !== 'in_flight') {
+        showToast(t(state.locale, 'refreshFailed'));
+      }
+      return;
+    }
+
     const themeOpt = e.target.closest('[data-select-theme]');
     if (themeOpt) {
       const pop = dialog.querySelector('#vjp-dialog-theme-popover');
@@ -2276,10 +2386,14 @@ function mountVestJournalApp({
       return;
     }
 
-    if (e.target.closest('[data-toggle-locale]')) {
-      state.locale = state.locale === 'zh-HK' ? 'en' : 'zh-HK';
-      await onLocaleChange(state.locale);
-      renderAll();
+    const localeBtn = e.target.closest('[data-set-locale]');
+    if (localeBtn) {
+      const nextLocale = localeBtn.dataset.setLocale === 'en' ? 'en' : 'zh-HK';
+      if (nextLocale !== state.locale) {
+        state.locale = nextLocale;
+        await onLocaleChange(state.locale);
+        renderAll();
+      }
       return;
     }
 
@@ -2441,7 +2555,7 @@ function mountVestJournalApp({
   };
 }
 
-return { mountVestJournalApp };
+return { renderLocaleToggleHtml, renderRefreshButtonHtml, mountVestJournalApp };
 });
 __def("src/content/vest-readonly-client.js", () => {
 // Isolated-world read-only storage & bridge client for Vest Journal Pro.
@@ -2474,7 +2588,7 @@ function injectReadOnlyBridge(onObservedTrades) {
     }
     if (!msg || msg.nonce !== bridgeNonce) return;
     if (msg.type === 'vest-readonly-data' && typeof onObservedTrades === 'function') {
-      const normalized = normalizeVestPayload(msg.data?.payload);
+      const normalized = normalizeVestPayload(msg.data?.payload, { url: msg.data?.url });
       if (normalized.length > 0) onObservedTrades(normalized);
     }
   });
@@ -2525,6 +2639,45 @@ function requestLiveChartHighlight(trade) {
     window.dispatchEvent(
       new CustomEvent('vjp:to-page', {
         detail: JSON.stringify({ nonce: bridgeNonce, type: 'highlight-trade', requestId, data: chartTrade }),
+      })
+    );
+  });
+}
+
+/** Trigger a strictly read-only GET refresh via the MAIN-world bridge. */
+function requestTradeHistoryRefresh({ timeoutMs = 6000 } = {}) {
+  if (!bridgeNonce) return Promise.resolve({ ok: false, reason: 'bridge_unavailable', trades: [] });
+  const requestId = `rf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('vjp:from-page', onRes);
+      resolve({ ok: false, reason: 'timeout', trades: [] });
+    }, timeoutMs);
+
+    function onRes(e) {
+      let msg;
+      try {
+        msg = JSON.parse(e.detail);
+      } catch {
+        return;
+      }
+      if (!msg || msg.nonce !== bridgeNonce || msg.type !== 'refresh-result') return;
+      if (msg.data?.requestId !== requestId) return;
+      clearTimeout(timer);
+      window.removeEventListener('vjp:from-page', onRes);
+      if (!msg.data?.ok) {
+        resolve({ ok: false, reason: msg.data?.reason || 'unknown', trades: [] });
+        return;
+      }
+      const trades = normalizeVestPayload(msg.data?.payload, { url: msg.data?.url });
+      resolve({ ok: true, reason: 'ok', trades });
+    }
+
+    window.addEventListener('vjp:from-page', onRes);
+    window.dispatchEvent(
+      new CustomEvent('vjp:to-page', {
+        detail: JSON.stringify({ nonce: bridgeNonce, type: 'refresh-trades', requestId }),
       })
     );
   });
@@ -2618,8 +2771,26 @@ function pickArray(payload) {
   return best;
 }
 
+const IGNORED_VEST_ENDPOINT_RE =
+  /\/(?:positions\/(?:open(?:ed)?|active|live|current)|(?:open(?:ed)?|active|live)-positions|orders\/(?:open(?:ed)?|active|pending|working)|(?:open(?:ed)?|active|pending|working)-orders|orderbook|depth|candles|klines|tickers|balances?)(?:[/?#]|$)/i;
+
+const NON_CLOSED_STATUS_RE =
+  /^(OPEN|OPENED|ACTIVE|LIVE|PENDING|NEW|WORKING|UNFILLED|PARTIAL(?:LY)?_?FILLED|CANCEL(?:LED|ED)|REJECTED|EXPIRED)$/i;
+
+/** Returns true if a Vest URL belongs to live/open positions, open orders, or market data. */
+function isIgnoredVestUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl, 'https://next.vestmarkets.com');
+    return IGNORED_VEST_ENDPOINT_RE.test(u.pathname);
+  } catch {
+    return IGNORED_VEST_ENDPOINT_RE.test(rawUrl);
+  }
+}
+
 /** Normalize Vest closed positions / fills / history payload into Vest Journal Pro trade records. */
-function normalizeVestPayload(payload) {
+function normalizeVestPayload(payload, { url = '' } = {}) {
+  if (url && isIgnoredVestUrl(url)) return [];
   const arr = pickArray(payload).slice(0, 1000);
   const out = [];
   const seen = new Set();
@@ -2628,14 +2799,21 @@ function normalizeVestPayload(payload) {
     if (!raw || typeof raw !== 'object') continue;
     const row = mergeRow(raw);
 
+    // Reject open / non-closed status rows explicitly
+    if (row.isOpen === true || row.is_open === true || row.open === true) continue;
+    if (row.isClosed === false || row.is_closed === false || row.closed === false) continue;
+    const statusRaw = firstStr(row, ['status', 'state', 'positionStatus', 'position_status', 'orderStatus', 'order_status']);
+    if (statusRaw && NON_CLOSED_STATUS_RE.test(statusRaw.trim())) continue;
+
     const entryTime =
       firstTime(row, ['entryTime', 'entry_time', 'openTime', 'open_time', 'openedAt', 'opened_at', 'openDate', 'open_date']) ??
-      firstTime(row, ['openDate', 'openedAt', 'createdAt', 'created_at']);
-    const exitTime =
-      firstTime(row, [
-        'exitTime', 'exit_time', 'closeTime', 'close_time', 'closedAt', 'closed_at', 'closeDate', 'close_date',
-        'fillTime', 'fill_time', 'executedAt', 'executed_at', 'updatedAt', 'updated_at',
-      ]) ?? firstTime(row, ['closeDate', 'closedAt', 'createdAt', 'created_at']);
+      firstTime(row, ['createdAt', 'created_at']);
+    // Strictly require a genuine close/exit/fill/execution timestamp — never fall back to updatedAt or createdAt.
+    const exitTime = firstTime(row, [
+      'exitTime', 'exit_time', 'closeTime', 'close_time', 'closedAt', 'closed_at', 'closeDate', 'close_date',
+      'fillTime', 'fill_time', 'executedAt', 'executed_at',
+    ]);
+    if (exitTime === null) continue;
 
     const entryPrice = firstNum(row, [
       'entryPrice', 'entry_price', 'avgEntryPrice', 'avg_entry_price', 'openPrice', 'open_price',
@@ -2645,16 +2823,16 @@ function normalizeVestPayload(payload) {
       'exitPrice', 'exit_price', 'avgExitPrice', 'avg_exit_price', 'closePrice', 'close_price',
       'exitPx', 'exit_px', 'fillPrice', 'fill_price',
     ]);
-    // A pure fill record carries one price only — treat it as the exit (and entry if flat).
+    // A pure fill record carries one price only — treat it as the exit if entryPrice is also present.
     if (exitPrice === null) exitPrice = firstNum(row, ['price', 'execPrice', 'exec_price']);
 
-    if (entryPrice === null || exitPrice === null) continue;
-    const closedAt = exitTime ?? entryTime;
-    if (!closedAt) continue;
+    if (entryPrice === null || exitPrice === null || entryPrice <= 0 || exitPrice <= 0) continue;
+    const closedAt = exitTime;
 
     const sizeRaw = firstNum(row, [
       'size', 'qty', 'quantity', 'amount', 'volume', 'contracts', 'filledQty', 'filled_qty', 'executedQty', 'executed_qty',
     ]);
+    const absSize = sizeRaw !== null ? Math.abs(sizeRaw) : 0;
     const sideRaw = firstStr(row, ['side', 'positionSide', 'position_side', 'direction', 'orderSide', 'order_side']);
     let side;
     if (sideRaw) {
@@ -2668,11 +2846,17 @@ function normalizeVestPayload(payload) {
       side = 'LONG';
     }
 
-    const netPnl =
-      firstNum(row, [
-        'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
-        'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
-      ]) ?? 0;
+    let netPnl = firstNum(row, [
+      'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
+      'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
+    ]);
+    if (netPnl === null) {
+      if (absSize > 0 && entryPrice > 0 && exitPrice > 0) {
+        netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
+      } else {
+        netPnl = 0;
+      }
+    }
 
     const startMs = Math.min(entryTime ?? closedAt, closedAt);
     const id =
@@ -2691,16 +2875,54 @@ function normalizeVestPayload(payload) {
       exitTime: closedAt,
       entryPrice,
       exitPrice,
-      size: Math.abs(sizeRaw ?? 0) || 1,
+      size: absSize > 0 ? absSize : 1,
       netPnl,
-      tags: [],
-      note: '',
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      note: typeof row.note === 'string' ? row.note : '',
       dateStr: toHktDateStr(closedAt),
     });
   }
 
   out.sort((a, b) => b.exitTime - a.exitTime);
   return out;
+}
+
+/** Stable deduplication key for a normalized trade record. */
+function getTradeKey(trade) {
+  if (!trade || typeof trade !== 'object') return '';
+  const id = typeof trade.id === 'string' ? trade.id.trim() : String(trade.id || '').trim();
+  const synthetic = `${trade.symbol}-${trade.exitTime}`;
+  if (id && id !== synthetic) return `id:${id}`;
+  return `sig:${trade.symbol || 'UNKNOWN'}|${trade.side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
+}
+
+/** Sanitize cached trade records (drops any pre-v1.0.4 corrupted rows with zero/negative prices or open status). */
+function sanitizeCachedTrades(rawTrades) {
+  if (!Array.isArray(rawTrades) || rawTrades.length === 0) return [];
+  return normalizeVestPayload(rawTrades);
+}
+
+/** Upsert newly observed closed trades into existing cached trades by stable trade key. */
+function mergeTrades(existingTrades = [], incomingTrades = []) {
+  const map = new Map();
+  for (const tr of sanitizeCachedTrades(existingTrades)) {
+    map.set(getTradeKey(tr), tr);
+  }
+  for (const tr of sanitizeCachedTrades(incomingTrades)) {
+    const key = getTradeKey(tr);
+    const prev = map.get(key);
+    if (prev) {
+      map.set(key, {
+        ...prev,
+        ...tr,
+        tags: tr.tags && tr.tags.length > 0 ? tr.tags : prev.tags || [],
+        note: tr.note ? tr.note : prev.note || '',
+      });
+    } else {
+      map.set(key, tr);
+    }
+  }
+  return [...map.values()].sort((a, b) => b.exitTime - a.exitTime).slice(0, 1000);
 }
 
 async function loadLocalJournalState() {
@@ -2712,14 +2934,18 @@ async function loadLocalJournalState() {
       STORAGE_KEYS.cachedTrades,
       STORAGE_KEYS.demoDismissed,
     ]);
+    const rawCached = Array.isArray(res[STORAGE_KEYS.cachedTrades]) ? res[STORAGE_KEYS.cachedTrades] : [];
+    const cachedTrades = sanitizeCachedTrades(rawCached);
+    if (rawCached.length > 0 && cachedTrades.length !== rawCached.length) {
+      // Persist cleaned cache immediately so pre-v1.0.4 corrupted rows are removed on first load.
+      await saveLocalCachedTrades(cachedTrades);
+    }
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
       theme: normalizeThemeId(res[STORAGE_KEYS.theme] || DEFAULT_THEME),
       notesMap: res[STORAGE_KEYS.notes] || {},
       demoDismissed: Boolean(res[STORAGE_KEYS.demoDismissed]),
-      cachedTrades: Array.isArray(res[STORAGE_KEYS.cachedTrades])
-        ? normalizeVestPayload(res[STORAGE_KEYS.cachedTrades])
-        : [],
+      cachedTrades,
     };
   } catch {
     return { locale: DEFAULT_LOCALE, theme: DEFAULT_THEME, notesMap: {}, cachedTrades: [], demoDismissed: false };
@@ -2768,7 +2994,7 @@ async function saveLocalTheme(themeId) {
   }
 }
 
-return { injectReadOnlyBridge, requestLiveChartHighlight, normalizeVestPayload, loadLocalJournalState, saveLocalCachedTrades, saveLocalDemoDismissed, saveLocalNote, saveLocalLocale, saveLocalTheme };
+return { injectReadOnlyBridge, requestLiveChartHighlight, requestTradeHistoryRefresh, isIgnoredVestUrl, normalizeVestPayload, getTradeKey, sanitizeCachedTrades, mergeTrades, loadLocalJournalState, saveLocalCachedTrades, saveLocalDemoDismissed, saveLocalNote, saveLocalLocale, saveLocalTheme };
 });
 __def("src/content/main.js", () => {
 // Content Script Entry Point on https://next.vestmarkets.com/*
@@ -2776,26 +3002,35 @@ __def("src/content/main.js", () => {
 
 const { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES } = __req("src/shared/demo-data.js");
 const { mountVestJournalApp } = __req("src/ui/journal-modal.js");
-const { injectReadOnlyBridge, loadLocalJournalState, requestLiveChartHighlight, saveLocalCachedTrades, saveLocalDemoDismissed, saveLocalLocale, saveLocalNote, saveLocalTheme } = __req("src/content/vest-readonly-client.js");
+const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveChartHighlight, requestTradeHistoryRefresh, saveLocalCachedTrades, saveLocalDemoDismissed, saveLocalLocale, saveLocalNote, saveLocalTheme } = __req("src/content/vest-readonly-client.js");
 
 (async () => {
   if (document.querySelector('[data-vjp-ui="1"]')) return;
 
   // The bridge installs at document_start (before Vest's SPA boots), so the very
-  // first account / position / fills requests are observed. The UI mounts later,
-  // once <body> exists — anything captured in between is queued.
+  // first closed-position / fills history requests are observed. The UI mounts later,
+  // once <body> exists — anything captured in between is queued and merged once cache loads.
   let app = null;
-  let pendingTrades = null;
+  let stateLoaded = false;
+  let liveTrades = [];
+  let hasLiveSession = false;
+  const pendingBatches = [];
 
   function onObservedTrades(observedTrades) {
     if (!observedTrades || observedTrades.length === 0) return;
-    saveLocalCachedTrades(observedTrades);
-    if (!app) {
-      pendingTrades = observedTrades;
+    if (!stateLoaded) {
+      pendingBatches.push(observedTrades);
       return;
     }
-    app.setTrades(observedTrades, { isDemo: false });
-    app.toast(String(observedTrades.length));
+    const prevCount = liveTrades.length;
+    liveTrades = mergeTrades(liveTrades, observedTrades);
+    saveLocalCachedTrades(liveTrades);
+    hasLiveSession = liveTrades.length > 0;
+    if (app) {
+      app.setTrades(liveTrades, { isDemo: false });
+      const added = Math.max(0, liveTrades.length - prevCount);
+      app.toast(String(added > 0 ? added : observedTrades.length));
+    }
   }
 
   injectReadOnlyBridge(onObservedTrades);
@@ -2816,9 +3051,43 @@ const { injectReadOnlyBridge, loadLocalJournalState, requestLiveChartHighlight, 
   });
 
   const saved = await loadLocalJournalState();
-  const hasLiveCache = saved.cachedTrades.length > 0;
-  const initialTrades = hasLiveCache ? saved.cachedTrades : saved.demoDismissed ? [] : DEMO_TRADES;
-  const isDemo = !hasLiveCache && !saved.demoDismissed;
+  liveTrades = saved.cachedTrades;
+  stateLoaded = true;
+  if (pendingBatches.length > 0) {
+    for (const batch of pendingBatches) {
+      liveTrades = mergeTrades(liveTrades, batch);
+    }
+    pendingBatches.length = 0;
+    saveLocalCachedTrades(liveTrades);
+  }
+
+  hasLiveSession = liveTrades.length > 0;
+  const initialTrades = hasLiveSession ? liveTrades : saved.demoDismissed ? [] : DEMO_TRADES;
+  const isDemo = !hasLiveSession && !saved.demoDismissed;
+
+  async function handleRefreshTrades() {
+    const latestSaved = await loadLocalJournalState();
+    if (latestSaved.cachedTrades.length > 0) {
+      liveTrades = mergeTrades(liveTrades, latestSaved.cachedTrades);
+    }
+    const res = await requestTradeHistoryRefresh();
+    if (res.ok) {
+      const prevCount = liveTrades.length;
+      if (res.trades.length > 0) {
+        liveTrades = mergeTrades(liveTrades, res.trades);
+        await saveLocalCachedTrades(liveTrades);
+        hasLiveSession = liveTrades.length > 0;
+        if (app) app.setTrades(liveTrades, { isDemo: false });
+      }
+      const added = Math.max(0, liveTrades.length - prevCount);
+      return { ok: true, added, total: liveTrades.length };
+    }
+    if (liveTrades.length > 0 && app) {
+      hasLiveSession = true;
+      app.setTrades(liveTrades, { isDemo: false });
+    }
+    return { ok: false, reason: res.reason || 'no_captured_endpoint', total: liveTrades.length };
+  }
 
   app = mountVestJournalApp({
     root: document.body,
@@ -2828,8 +3097,8 @@ const { injectReadOnlyBridge, loadLocalJournalState, requestLiveChartHighlight, 
     theme: saved.theme,
     isDemo,
     demoDismissed: saved.demoDismissed,
-    nowMs: hasLiveCache ? Date.now() : DEMO_REFERENCE_NOW_MS,
-    referenceDate: hasLiveCache ? null : DEMO_REFERENCE_DATE,
+    nowMs: hasLiveSession ? Date.now() : DEMO_REFERENCE_NOW_MS,
+    referenceDate: hasLiveSession ? null : DEMO_REFERENCE_DATE,
     openOnMount: false,
     onSaveNote: saveLocalNote,
     onLocaleChange: saveLocalLocale,
@@ -2837,16 +3106,12 @@ const { injectReadOnlyBridge, loadLocalJournalState, requestLiveChartHighlight, 
     onClearDemo: () => saveLocalDemoDismissed(true),
     onRestoreDemo: () => saveLocalDemoDismissed(false),
     onTradeSelect: (trade) => requestLiveChartHighlight(trade),
+    onRefreshTrades: handleRefreshTrades,
   });
-
-  if (pendingTrades) {
-    app.setTrades(pendingTrades, { isDemo: false });
-    pendingTrades = null;
-  }
 
   // Refresh Dynamic Island Red Folder countdown every 30s in live mode
   setInterval(() => {
-    if (hasLiveCache) app.tick(Date.now());
+    if (hasLiveSession) app.tick(Date.now());
   }, 30_000);
 
   // Allow extension popup to open the Journal modal
