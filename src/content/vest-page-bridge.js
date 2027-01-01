@@ -191,20 +191,20 @@
     return best;
   }
 
-  const PRICE_KEYS = ['entryPrice', 'entry_price', 'openPrice', 'open_price', 'avgEntryPrice', 'avg_entry_price', 'exitPrice', 'exit_price', 'closePrice', 'close_price', 'avgExitPrice', 'avg_exit_price', 'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'pnl'];
+  const ENTRY_KEYS = ['entryPrice', 'entry_price', 'avgEntryPrice', 'avg_entry_price', 'openPrice', 'open_price',
+    'entryPx', 'entry_px', 'avgOpenPrice', 'avg_open_price'];
+  const EXIT_TIME_KEYS = ['exitTime', 'exit_time', 'closeTime', 'close_time', 'closedAt', 'closed_at',
+    'closeDate', 'close_date', 'fillTime', 'fill_time', 'executedAt', 'executed_at'];
 
   function looksLikeTradeRows(list) {
-    let hits = 0;
-    for (let i = 0; i < Math.min(list.length, 20); i += 1) {
-      const row = list[i];
+    // Match the row wrappers and time/price aliases supported by the isolated normalizer.
+    for (const row of list.slice(0, 1000)) {
       if (!row || typeof row !== 'object') continue;
-      const flat = row;
-      const keys = new Set(Object.keys(flat));
-      if (row.position && typeof row.position === 'object') Object.keys(row.position).forEach((k) => keys.add(k));
-      if (row.order && typeof row.order === 'object') Object.keys(row.order).forEach((k) => keys.add(k));
-      if (PRICE_KEYS.some((k) => keys.has(k))) hits += 1;
+      const parts = [row, row.position, row.order, row.fill, row.trade, row.contract, row.instrument, row.market];
+      const hasField = (key) => parts.some((part) => part?.[key] != null);
+      if (ENTRY_KEYS.some(hasField) && EXIT_TIME_KEYS.some(hasField)) return true;
     }
-    return hits > 0;
+    return false;
   }
 
   function emitPayload(rawUrl, payload) {
@@ -212,9 +212,8 @@
       const list = pickList(payload);
       if (!list || !list.length) return;
       if (!looksLikeTradeRows(list)) return;
-      if (isCandidateUrl(rawUrl)) {
-        lastTradeUrl = String(rawUrl);
-      }
+      if (!isCandidateUrl(rawUrl)) return;
+      lastTradeUrl = new URL(rawUrl, document.baseURI).href;
       emitToContent('vest-readonly-data', { url: String(rawUrl).slice(0, 300), payload, rows: list.length });
     } catch {
       // never break Vest
@@ -226,9 +225,9 @@
     window.fetch = async function vjpObservedFetch(input, init) {
       const res = await origFetch.apply(this, arguments);
       try {
-        const rawUrl = typeof input === 'string' ? input : input?.url || '';
+        const rawUrl = typeof input === 'string' ? input : input?.url || input?.href || '';
         const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
-        if (method === 'GET' && res && res.ok && rawUrl && isCandidateUrl(rawUrl)) {
+        if (method === 'GET' && res && res.ok && rawUrl && isCandidateUrl(rawUrl) && (!res.url || isCandidateUrl(res.url))) {
           const declared = Number(res.headers?.get?.('content-length') || 0);
           if (!declared || declared <= MAX_PAYLOAD_CHARS) {
             const clone = res.clone();
@@ -239,7 +238,7 @@
                 return JSON.parse(text);
               })
               .then((payload) => {
-                if (payload) emitPayload(rawUrl, payload);
+                if (payload) emitPayload(res.url || rawUrl, payload);
               })
               .catch(() => {});
           }
@@ -265,30 +264,31 @@
       }
       return origOpen.apply(this, arguments);
     };
+    function observeLoad() {
+      try {
+        if (this.status < 200 || this.status >= 300) return;
+        const url = this.responseURL || this.__vjpUrl;
+        if (!isCandidateUrl(url)) return;
+        const ct = String(this.getResponseHeader('content-type') || '');
+        let payload = null;
+        if (this.responseType === 'json' && this.response) {
+          payload = this.response;
+        } else if (typeof this.responseText === 'string' && this.responseText.length <= MAX_PAYLOAD_CHARS) {
+          if (ct ? /json/i.test(ct) : /^\s*[[{]/.test(this.responseText)) {
+            payload = JSON.parse(this.responseText);
+          }
+        }
+        if (payload) emitPayload(url, payload);
+      } catch {
+        // Never interfere with Vest XHR.
+      }
+    }
     XHR.prototype.send = function vjpXhrSend() {
       try {
+        // Failed/aborted requests do not fire load. Drop a stale listener before reuse.
+        this.removeEventListener('load', observeLoad);
         if (this.__vjpMethod === 'GET' && isCandidateUrl(this.__vjpUrl)) {
-          this.addEventListener(
-            'load',
-            () => {
-              try {
-                if (this.status < 200 || this.status >= 300) return;
-                const ct = String(this.getResponseHeader('content-type') || '');
-                let payload = null;
-                if (this.responseType === 'json' && this.response) {
-                  payload = this.response;
-                } else if (typeof this.responseText === 'string' && this.responseText.length <= MAX_PAYLOAD_CHARS) {
-                  if (ct ? /json/i.test(ct) : /^\s*[[{]/.test(this.responseText)) {
-                    payload = JSON.parse(this.responseText);
-                  }
-                }
-                if (payload) emitPayload(this.__vjpUrl, payload);
-              } catch {
-                // ignore
-              }
-            },
-            { once: true }
-          );
+          this.addEventListener('load', observeLoad, { once: true });
         }
       } catch {
         // ignore
@@ -302,12 +302,16 @@
     if (!lastTradeUrl || !isCandidateUrl(lastTradeUrl) || typeof origFetch !== 'function') {
       return { ok: false, reason: 'no_captured_endpoint' };
     }
+    // Release the in-flight guard before the isolated client's six-second response timeout.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
     refreshInFlight = true;
     try {
       const res = await origFetch.call(window, lastTradeUrl, {
         method: 'GET',
         credentials: 'include',
         redirect: 'error',
+        signal: controller.signal,
       });
       if (!res || !res.ok) return { ok: false, reason: 'http_error', status: res?.status || 0 };
       if (!res.url || !isCandidateUrl(res.url)) return { ok: false, reason: 'invalid_response_url' };
@@ -324,8 +328,9 @@
         rows: Array.isArray(list) ? list.length : 0,
       };
     } catch {
-      return { ok: false, reason: 'fetch_error' };
+      return { ok: false, reason: controller.signal.aborted ? 'timeout' : 'fetch_error' };
     } finally {
+      clearTimeout(timer);
       refreshInFlight = false;
     }
   }

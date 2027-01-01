@@ -1,6 +1,7 @@
 // Comprehensive unit + UI rendering + read-only compliance tests for Vest Journal Pro.
 // Usage: node tests/run-tests.mjs
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +40,8 @@ import {
   normalizeVestPayload,
   requestTradeHistoryRefresh,
   sanitizeCachedTrades,
+  saveLocalNote,
+  saveLocalCachedTrades,
 } from '../src/content/vest-readonly-client.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -431,6 +434,53 @@ test('v1.0.4 regression — consistent breakeven (pnl === 0) semantics across ma
   assert.ok(svg.includes('stroke="var(--vjp-muted, #7c879b)"'), 'breakeven replay line must use neutral muted color');
 });
 
+async function attachStorageWorker() {
+  let listener;
+  globalThis.chrome.runtime = {
+    id: 'test-extension',
+    onMessage: { addListener(fn) { listener = fn; } },
+    sendMessage: (msg) => new Promise((resolve) => {
+      assert.equal(listener(structuredClone(msg), { id: 'test-extension' }, resolve), true);
+    }),
+  };
+  await import('../src/background.js?test=' + passed);
+}
+
+test('storage worker keeps disjoint trade batches and concurrent notes, then recovers from write errors', async () => {
+  const prevChrome = globalThis.chrome;
+  const store = {};
+  let fail = false;
+  globalThis.chrome = { storage: { local: {
+    async get() { return structuredClone(store); },
+    async set(patch) {
+      if (fail) throw new Error('quota');
+      Object.assign(store, structuredClone(patch));
+    },
+  } } };
+  try {
+    await attachStorageWorker();
+    const [one, two] = DEMO_TRADES;
+    await Promise.all([
+      saveLocalCachedTrades([one]), saveLocalCachedTrades([two]),
+      saveLocalNote(one.id, { note: 'one' }), saveLocalNote(two.id, { note: 'two' }),
+    ]);
+    await saveLocalCachedTrades([{ ...one, netPnl: 123 }]);
+    const state = await loadLocalJournalState();
+    assert.equal(state.cachedTrades.length, 2);
+    assert.equal(state.cachedTrades.find((r) => r.id === one.id).netPnl, 123);
+    assert.equal(state.notesMap[one.id].note, 'one');
+    assert.equal(state.notesMap[two.id].note, 'two');
+    fail = true;
+    await assert.rejects(saveLocalNote(one.id, { note: 'failed' }), /NOTE_SAVE_FAILED/);
+    fail = false;
+    await saveLocalNote(two.id, { note: 'retry' });
+    assert.equal(store[STORAGE_KEYS.notes][one.id].note, 'one');
+    assert.equal(store[STORAGE_KEYS.notes][two.id].note, 'retry');
+  } finally {
+    globalThis.chrome = prevChrome;
+  }
+});
+
 test('v1.0.4 regression — upsert merge preserves prior history & sanitizes corrupted cache on load', async () => {
   const existing = [
     { id: 't1', symbol: 'BTC-PERP', side: 'LONG', entryTime: 1_796_700_000_000, exitTime: 1_796_701_000_000, entryPrice: 96000, exitPrice: 96500, size: 1, netPnl: 500, note: 'good setup', tags: ['A+'] },
@@ -473,6 +523,7 @@ test('v1.0.4 regression — upsert merge preserves prior history & sanitizes cor
     },
   };
   try {
+    await attachStorageWorker();
     const loaded = await loadLocalJournalState();
     assert.equal(loaded.cachedTrades.length, 1);
     assert.equal(loaded.cachedTrades[0].id, 't1');
@@ -541,6 +592,444 @@ test('v1.0.4 version consistency across manifest.json, package.json & constants.
   assert.equal(manifest.version, '1.0.4');
   assert.equal(pkg.version, '1.0.4');
   assert.equal(EXT_VERSION, '1.0.4');
+});
+
+test('live Today PnL rolls over at HKT midnight and demo dates remain explicit', () => {
+  const now = Date.now;
+  const before = Date.parse('2026-12-31T15:59:59.999Z');
+  const trades = [{ exitTime: before, netPnl: 55, side: 'LONG', symbol: 'BTC' }];
+  try {
+    Date.now = () => before;
+    assert.equal(computeJournalStats(trades).todayPnl, 55);
+    Date.now = () => before + 1;
+    const stats = computeJournalStats(trades);
+    assert.equal(stats.todayDate, '2027-01-01');
+    assert.equal(stats.todayPnl, 0);
+    assert.equal(stats.todayTrades, 0);
+    assert.equal(stats.netPnl, 55);
+    assert.equal(computeJournalStats(trades, '2026-12-31').todayPnl, 55);
+  } finally {
+    Date.now = now;
+  }
+});
+
+test('closed fills respect position side, net PnL and unknown size', () => {
+  const row = { symbol: 'ETH', entry_px: 100, exit_px: 110, closed_at: 1_800_000_000, qty: 2 };
+  const [long] = normalizeVestPayload([{ ...row, side: 'sell', positionSide: 'LONG', realizedPnl: ' ' }]);
+  assert.equal(long.side, 'LONG');
+  assert.equal(long.netPnl, 20);
+  const [short] = normalizeVestPayload([{ ...row, side: 'buy', position: { side: 'SHORT' } }]);
+  assert.equal(short.netPnl, -20);
+  const [net] = normalizeVestPayload([{ ...row, qty: null, net_pnl: 0, realizedPnl: 1 }]);
+  assert.equal(net.netPnl, 0);
+  assert.equal(net.size, null);
+  assert.equal(sanitizeCachedTrades([net])[0].size, null);
+  assert.equal(normalizeVestPayload([{ ...row, qty: null, netPnl: ' ' }]).length, 0);
+});
+
+test('distinct closes survive shared instrument IDs, simultaneous exits and cache reloads', () => {
+  const row = {
+    instrument: { id: 'ETH-market', symbol: 'ETH' },
+    entry_px: 100, exit_px: 110, opened_at: 1_799_999_000, closed_at: 1_800_000_000, qty: 2,
+  };
+  const sameMarket = normalizeVestPayload([{ ...row, positionId: 'p1' }, { ...row, positionId: 'p2' }]);
+  assert.deepEqual(sameMarket.map((tr) => tr.id), ['p1', 'p2']);
+  const longId = 'a'.repeat(64);
+  assert.equal(mergeTrades([], [{ ...row, id: longId + '1' }, { ...row, id: longId + '2' }]).length, 2);
+  const trades = normalizeVestPayload([row, row, { ...row, side: 'SHORT' }, { ...row, opened_at: 1_799_999_500 }]);
+  assert.equal(new Set(trades.map((tr) => tr.id)).size, 3);
+  const legacy = { ...trades[0], id: 'ETH-' + trades[0].exitTime, note: 'old' };
+  const saved = mergeTrades([legacy], trades);
+  assert.equal(saved.length, 3);
+  assert.equal(saved.find((tr) => tr.id === legacy.id).note, 'old');
+  assert.deepEqual(mergeTrades(saved, trades), saved);
+});
+
+test('legacy instrument IDs upgrade once without sharing the saved note across positions', async () => {
+  const row = {
+    instrument: { id: 'ETH-market', symbol: 'ETH' }, positionId: 'p1', side: 'LONG',
+    entry_px: 100, exit_px: 110, opened_at: 1_799_999_000, closed_at: 1_800_000_000, qty: 2,
+  };
+  const fresh = normalizeVestPayload([{ ...row, positionId: 'p2', opened_at: row.opened_at + 5 }, row]);
+  const legacy = {
+    id: 'ETH-market', symbol: 'ETH', side: 'LONG', entryTime: row.opened_at * 1000,
+    exitTime: row.closed_at * 1000, entryPrice: 100, exitPrice: 110, size: 2, netPnl: 10, tags: ['old'],
+  };
+  const store = {
+    [STORAGE_KEYS.cachedTrades]: [legacy],
+    [STORAGE_KEYS.notes]: { [legacy.id]: { note: 'keep this note' } },
+  };
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = { storage: { local: {
+    async get() { return structuredClone(store); },
+    async set(patch) { Object.assign(store, structuredClone(patch)); },
+  } } };
+  try {
+    await attachStorageWorker();
+    await saveLocalCachedTrades(fresh);
+    const { cachedTrades, notesMap } = await loadLocalJournalState();
+    assert.equal(cachedTrades.length, 2);
+    const upgraded = cachedTrades.find(tr => getTradeKey(tr) === 'id:p1');
+    assert.equal(upgraded.netPnl, 20);
+    assert.deepEqual(upgraded.tags, ['old']);
+    assert.equal(notesMap[upgraded.id].note, 'keep this note');
+    assert.equal(notesMap[cachedTrades.find(tr => tr.id === 'p2').id], undefined);
+    assert.deepEqual(mergeTrades(cachedTrades, fresh), cachedTrades);
+    assert.deepEqual(mergeTrades([legacy], cachedTrades), cachedTrades, 'refresh from an upgraded tab');
+    const repaired = mergeTrades([legacy, ...fresh], fresh);
+    assert.deepEqual(new Set(repaired), new Set(cachedTrades), 'repair an already duplicated cache');
+    const updated = mergeTrades(cachedTrades, [{ ...row, positionId: 'p1', exit_px: 111 }]);
+    assert.equal(updated.length, 2);
+    assert.equal(updated.find(tr => tr.id === legacy.id).netPnl, 22);
+  } finally {
+    globalThis.chrome = prevChrome;
+  }
+
+  const noPosition = normalizeVestPayload([{ ...row, positionId: undefined }]);
+  const migrated = mergeTrades([legacy], noPosition);
+  assert.equal(migrated.length, 1);
+  assert.equal(migrated[0].id, legacy.id);
+  assert.equal(getTradeKey(migrated[0]), getTradeKey(noPosition[0]));
+  assert.deepEqual(mergeTrades(migrated, noPosition), migrated);
+  const simultaneous = mergeTrades([legacy], [{ ...row, positionId: 'p2', side: 'SHORT' }, row]);
+  assert.equal(simultaneous.length, 2);
+  assert.equal(getTradeKey(simultaneous.find(tr => tr.id === legacy.id)), 'id:p1');
+});
+
+test('a corrected closing side replaces only the matching legacy synthetic trade', () => {
+  const row = {
+    symbol: 'ETH', entry_px: 100, exit_px: 110, opened_at: 1_799_999_000,
+    closed_at: 1_800_000_000, qty: 2, side: 'SELL', positionSide: 'LONG',
+  };
+  const [fresh] = normalizeVestPayload([row]);
+  const legacy = {
+    id: 'ETH-' + fresh.exitTime, symbol: 'ETH', side: 'SHORT', entryTime: fresh.entryTime,
+    exitTime: fresh.exitTime, entryPrice: 100, exitPrice: 110, size: 2, netPnl: -20, note: 'old',
+  };
+  const merged = mergeTrades([legacy], [fresh]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, legacy.id);
+  assert.equal(merged[0].side, 'LONG');
+  assert.equal(merged[0].netPnl, 20);
+  assert.equal(merged[0].note, 'old');
+  assert.deepEqual(mergeTrades(merged, [fresh]), merged);
+  const [opposite] = normalizeVestPayload([{ ...row, positionSide: 'SHORT' }]);
+  assert.equal(mergeTrades(merged, [opposite]).length, 2);
+  const both = mergeTrades([legacy], [fresh, opposite]);
+  assert.equal(both.length, 2);
+  assert.equal(both.find(tr => tr.id === legacy.id).side, 'SHORT');
+  assert.equal(mergeTrades([{ ...legacy, entryPrice: 90 }], [fresh]).length, 2);
+  assert.equal(mergeTrades([{ ...legacy, id: 'unrelated' }], [fresh]).length, 2);
+});
+
+test('a later position side corrects an inferred signature without collapsing confirmed opposite fills', () => {
+  const fill = {
+    symbol: 'SOL', entryPrice: 100, exitPrice: 102, size: 3, side: 'BUY',
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  const inferred = mergeTrades([], [{ ...fill, note: 'first capture' }]);
+  const short = normalizeVestPayload([{ ...fill, position: { side: 'SHORT' } }]);
+  const corrected = mergeTrades(inferred, short);
+  assert.equal(corrected.length, 1);
+  assert.equal(corrected[0].id, inferred[0].id);
+  assert.equal(corrected[0].netPnl, -6);
+  assert.equal(corrected[0].note, 'first capture');
+  assert.deepEqual(mergeTrades(corrected, short), corrected);
+  assert.deepEqual(mergeTrades(corrected, [fill]), corrected);
+  const long = normalizeVestPayload([{ ...fill, positionSide: 'LONG' }]);
+  const both = mergeTrades(corrected, long);
+  assert.equal(new Set(both.map(tr => tr.id)).size, 2);
+  assert.deepEqual(new Set(both.map(getTradeKey)), new Set([...short, ...long].map(getTradeKey)));
+  assert.deepEqual(mergeTrades(both, [...long, ...short]), both);
+  assert.equal(mergeTrades(short, long).length, 2);
+});
+
+test('directional signatures survive a separate opposite position with identical fill details', () => {
+  const fill = {
+    symbol: 'SOL', entryPrice: 100, exitPrice: 102, size: 3,
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  for (const side of [{ side: 'LONG' }, { direction: 'LONG' }, { side: 'BUY' }]) {
+    const original = mergeTrades([], normalizeVestPayload([{ ...fill, ...side, note: 'long only' }]));
+    const fresh = normalizeVestPayload([{ ...fill, positionSide: 'SHORT' }]);
+    const both = mergeTrades(sanitizeCachedTrades(original), fresh);
+    assert.equal(both.length, 2);
+    assert.equal(both.find(tr => tr.side === 'LONG').note, 'long only');
+    assert.equal(both.find(tr => tr.side === 'SHORT').note, '');
+    assert.deepEqual(mergeTrades(both, fresh), both);
+    const legacy = { ...original[0], id: 'SOL-' + fill.exitTime };
+    assert.equal(mergeTrades([legacy], fresh).length, 2);
+  }
+});
+
+test('refresh preserves confirmed side and distinguishes explicit PnL from calculated PnL', () => {
+  const fill = {
+    id: 'trade-1', symbol: 'ETH', entryPrice: 100, exitPrice: 105, size: 2,
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000, side: 'SELL',
+  };
+  const confirmed = normalizeVestPayload([{ ...fill, positionSide: 'LONG' }]);
+  const weak = normalizeVestPayload([{ ...fill, exitPrice: 110 }]);
+  const updated = mergeTrades(confirmed, weak);
+  assert.equal(updated[0].side, 'LONG');
+  assert.equal(updated[0].positionSide, 'LONG');
+  assert.equal(updated[0].netPnl, 20);
+  const explicit = mergeTrades(updated, normalizeVestPayload([{ ...fill, netPnl: 8.5 }]));
+  assert.equal(explicit[0].side, 'LONG');
+  assert.equal(explicit[0].netPnl, 8.5);
+  assert.equal(mergeTrades(explicit, [fill])[0].netPnl, 8.5);
+  const refreshed = mergeTrades(explicit, confirmed);
+  assert.equal(refreshed[0].netPnl, 8.5);
+  assert.equal(refreshed[0].calculatedPnl, false);
+  assert.equal(mergeTrades([{ ...fill, netPnl: 8.5 }], confirmed)[0].netPnl, 8.5);
+  assert.equal(mergeTrades(refreshed, [{ ...fill, netPnl: 0 }])[0].netPnl, 0);
+});
+
+test('legacy same-id fallback PnL can be recalculated after cache reloads', () => {
+  const fill = {
+    id: 't1', symbol: 'ETH', side: 'SHORT', entryPrice: 100, exitPrice: 105, size: 2,
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  const legacy = sanitizeCachedTrades([{ ...fill, netPnl: -10 }]);
+  const corrected = mergeTrades(legacy, [{ ...fill, exitPrice: 110 }]);
+  assert.equal(corrected[0].netPnl, -20);
+  assert.equal(corrected[0].calculatedPnl, true);
+  assert.equal(mergeTrades(corrected, [{ ...fill, positionSide: 'LONG' }])[0].netPnl, 10);
+  const reported = normalizeVestPayload([{ ...fill, netPnl: -10 }]);
+  assert.equal(mergeTrades(reported, [{ ...fill, exitPrice: 110 }])[0].netPnl, -10);
+  assert.equal(mergeTrades([{ ...fill, netPnl: -11 }], [fill])[0].netPnl, -11);
+});
+
+test('an upgraded legacy fill follows a changed current ID without taking other closes', () => {
+  const fill = {
+    instrument: { id: 'SOL-market', symbol: 'SOL' }, entryPrice: 100, exitPrice: 102, size: 3,
+    side: 'LONG', entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  const old = { ...fill, id: 'SOL-market', note: 'saved' };
+  const first = normalizeVestPayload([{ ...fill, positionId: 'p1' }]);
+  const upgraded = mergeTrades([old], first);
+  const next = normalizeVestPayload([{ ...fill, tradeId: 't1' }]);
+  const changed = mergeTrades(upgraded, next);
+  assert.equal(changed.length, 1);
+  assert.equal(changed[0].id, old.id);
+  assert.equal(changed[0].note, 'saved');
+  assert.equal(getTradeKey(changed[0]), 'id:t1');
+  assert.deepEqual(mergeTrades(changed, next), changed);
+  assert.deepEqual(mergeTrades(changed, [...first, ...next]), changed);
+  assert.deepEqual(mergeTrades(changed, [...next, ...first]), changed);
+  assert.deepEqual(mergeTrades(changed, upgraded), changed, 'stale tab');
+  const viaPosition = normalizeVestPayload([{ ...fill, positionId: 'p1', netPnl: 4.5, tags: ['verified'] }]);
+  for (const batch of [viaPosition, [...next, ...viaPosition], [...viaPosition, ...next]]) {
+    const updated = mergeTrades(changed, batch);
+    assert.equal(updated.length, 1);
+    assert.equal(getTradeKey(updated[0]), 'id:t1');
+    assert.equal(updated[0].id, old.id);
+    assert.equal(updated[0].note, 'saved');
+    assert.deepEqual(updated[0].tags, ['verified']);
+    assert.deepEqual(updated[0].supersededIds, ['p1']);
+    assert.equal(updated[0].netPnl, 4.5);
+    assert.equal(updated[0].calculatedPnl, false);
+    assert.deepEqual(mergeTrades(updated, next), updated);
+  }
+  const viaTrade = mergeTrades(mergeTrades(mergeTrades([old], next), first),
+    [{ ...fill, tradeId: 't1', positionSide: 'SHORT', exitPrice: 103 }]);
+  assert.equal(viaTrade.length, 1);
+  assert.equal(getTradeKey(viaTrade[0]), 'id:p1');
+  assert.equal(viaTrade[0].side, 'SHORT');
+  assert.equal(viaTrade[0].netPnl, -9);
+  assert.equal(mergeTrades(changed, [{ ...fill, positionId: 'p1', exitTime: fill.exitTime + 1 }]).length, 2);
+  assert.equal(mergeTrades(upgraded, [...next, ...first]).length, 2, 'current IDs observed together');
+  assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', side: 'SHORT' }]).length, 2);
+  assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', exitPrice: 104 }]).length, 2);
+
+  const order = { ...fill, side: 'SELL', positionId: 'p1' };
+  const confirmed = { ...order, positionSide: 'LONG', tradeId: 't1' };
+  const corrected = mergeTrades(mergeTrades([{ ...old, side: 'SELL' }], [order]), [confirmed]);
+  assert.equal(corrected.length, 1);
+  assert.deepEqual(mergeTrades(corrected, [order, confirmed]), corrected);
+  const pnlOnly = mergeTrades(corrected, [{ ...order, realizedPnl: 0 }]);
+  assert.equal(pnlOnly.length, 1);
+  assert.equal(getTradeKey(pnlOnly[0]), 'id:t1');
+  assert.equal(pnlOnly[0].side, 'LONG');
+  assert.equal(pnlOnly[0].netPnl, 0);
+  assert.equal(mergeTrades(corrected, [{ ...order, positionSide: 'SHORT' }, confirmed]).length, 2);
+});
+
+test('stale default size cannot duplicate an upgraded fill with unknown size in either merge order', () => {
+  const old = {
+    id: 'ETH-market', symbol: 'ETH', side: 'LONG', entryTime: 1_799_999_000_000,
+    exitTime: 1_800_000_000_000, entryPrice: 100, exitPrice: 110, size: 1, netPnl: 12, note: 'saved',
+  };
+  const { id, ...fill } = old;
+  const fresh = normalizeVestPayload([{ ...fill, instrument: { id },
+    positionId: 'p1', size: null, netPnl: 15 }]);
+  const upgraded = mergeTrades([old], fresh);
+  assert.equal(upgraded.length, 1);
+  assert.equal(upgraded[0].size, null);
+  assert.deepEqual(mergeTrades(upgraded, [old]), upgraded);
+  assert.deepEqual(mergeTrades([old], upgraded), upgraded);
+  assert.equal(mergeTrades(upgraded, [{ ...old, size: 2 }]).length, 2);
+});
+
+test('short trade replay uses exact exit times and includes events across HKT dates', () => {
+  const entryTime = Date.parse('2026-12-16T23:55:00+08:00');
+  for (const ms of [0, 120_001, 1_234_567]) {
+    const trade = { ...DEMO_TRADES[0], entryTime, exitTime: entryTime + ms };
+    const replay = generateTradeCandles(trade);
+    assert.equal(replay.candles[replay.entryBarIndex].time, entryTime);
+    assert.equal(replay.candles[replay.exitBarIndex].time, trade.exitTime);
+    assert.doesNotMatch(renderCandlestickReplaySvg(trade), /NaN|Infinity/);
+  }
+  const overnight = { ...DEMO_TRADES[0], entryTime, exitTime: entryTime + 4 * 3600_000 };
+  assert.match(renderCandlestickReplaySvg(overnight), /FOMC 03:00/);
+});
+
+test('bridge captures nested URL-object fetches, ignores reused XHR writes and recovers after timeout', async () => {
+  const endpoint = 'https://next.vestmarkets.com/v3/positions/closed';
+  const payload = { data: { rows: [
+    { trade: { entry_px: 100, exit_px: 110, closed_at: 1_800_000_000, qty: 2 } },
+  ] } };
+  const window = new EventTarget();
+  const events = [];
+  window.addEventListener('vjp:from-page', (ev) => events.push(JSON.parse(ev.detail)));
+  let timeout;
+  let hang = true;
+  const refreshUrls = [];
+  window.fetch = async (input, init) => {
+    if (init?.signal) {
+      refreshUrls.push(input);
+      if (hang) return new Promise((_, reject) => init.signal.addEventListener('abort', reject));
+    }
+    return {
+      ok: true, url: String(input), clone() { return this; },
+      async text() { return JSON.stringify(payload); },
+    };
+  };
+  window.XMLHttpRequest = class extends EventTarget {
+    open() {}
+    send() {}
+    getResponseHeader() { return 'application/json'; }
+  };
+  const source = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+  runInNewContext(source, {
+    window, location: { origin: 'https://next.vestmarkets.com' },
+    document: { baseURI: endpoint, currentScript: { dataset: { vjpNonce: 'test' }, removeAttribute() {} } },
+    URL, CustomEvent, AbortController,
+    setTimeout(fn) { timeout = fn; return 1; },
+    clearTimeout() { timeout = null; },
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await window.fetch(new URL(endpoint));
+  await flush();
+  assert.equal(events.length, 1);
+  assert.equal(normalizeVestPayload(events[0].data.payload)[0].netPnl, 20);
+  const xhr = new window.XMLHttpRequest();
+  Object.assign(xhr, { status: 200, responseType: 'json', response: payload });
+  xhr.open('GET', endpoint);
+  xhr.send();
+  xhr.dispatchEvent(new Event('abort'));
+  xhr.open('POST', endpoint);
+  xhr.send();
+  xhr.dispatchEvent(new Event('load'));
+  assert.equal(events.length, 1);
+  xhr.open('GET', endpoint);
+  xhr.send();
+  xhr.dispatchEvent(new Event('load'));
+  assert.equal(events.length, 2);
+  const refresh = () => window.dispatchEvent(new CustomEvent('vjp:to-page', {
+    detail: JSON.stringify({ type: 'refresh-trades', token: 'test', requestId: 'r' }),
+  }));
+  refresh();
+  timeout();
+  await flush();
+  assert.equal(events.at(-1).data.reason, 'timeout');
+  hang = false;
+  refresh();
+  await flush();
+  assert.equal(events.at(-1).data.ok, true);
+  assert.deepEqual(refreshUrls, [endpoint, endpoint]);
+  assert.equal(timeout, null);
+});
+
+test('packaged entry waits for the DOM, switches from demo to live and retains note edits across observations', async () => {
+  const observers = new Set();
+  class Observer {
+    constructor(fn) { this.fn = fn; }
+    observe(node) { assert.ok(node); observers.add(this); }
+    disconnect() { observers.delete(this); }
+  }
+  class Element {
+    dataset = {};
+    children = [];
+    handlers = {};
+    classList = { add() {}, remove() {} };
+    append(...children) { this.children.push(...children); }
+    addEventListener(type, handler) { this.handlers[type] = handler; }
+    setAttribute() {}
+    showModal() { this.open = true; }
+  }
+  const document = Object.assign(new EventTarget(), {
+    querySelector() { return null; }, createElement() { return new Element(); },
+  });
+  const window = new EventTarget();
+  const runtime = {
+    getURL: (path) => path,
+    onMessage: { addListener(handler) { runtime.receive = handler; } },
+    sendMessage: async () => ({ ok: true }),
+  };
+  const bundle = readFileSync(join(ROOT, 'src/content/main.bundle.js'), 'utf8');
+  runInNewContext(bundle, {
+    document, window, crypto, URL, HTMLDialogElement: Element, MutationObserver: Observer,
+    chrome: { runtime, storage: { local: { get: async () => ({ [STORAGE_KEYS.locale]: 'en' }) } } },
+    clearTimeout() {}, setTimeout() {}, setInterval() {},
+  });
+  document.documentElement = new Element();
+  for (const observer of observers) observer.fn();
+  assert.equal(document.documentElement.children[0].src, 'src/content/vest-page-bridge.js');
+  document.body = new Element();
+  document.dispatchEvent(new Event('DOMContentLoaded'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(observers.size, 0);
+  runtime.receive({ type: 'vjp-open-journal' });
+  const dialog = document.body.children[0].children[2];
+  assert.match(dialog.innerHTML, /Dec 2026/);
+
+  const row = { id: 'live', symbol: 'ETH', side: 'LONG', qty: 2, entryPrice: 100, exitPrice: 102,
+    entryTime: Date.parse('2027-01-02T01:00Z'), exitTime: Date.parse('2027-01-02T01:10Z') };
+  const observe = (payload) => window.dispatchEvent(new CustomEvent('vjp:from-page', {
+    detail: JSON.stringify({ type: 'vest-readonly-data', data: { url: '/v3/positions/closed', payload } }),
+  }));
+  observe([row]);
+  assert.match(dialog.innerHTML, /Jan 2027/);
+  assert.match(dialog.innerHTML, /data-note-form="live"/);
+  const form = {
+    dataset: { noteForm: 'live' }, elements: { note: { value: 'draft' }, tags: { value: 'tag' } },
+    querySelector() { throw new Error('submitted form was detached'); },
+  };
+  dialog.handlers.input({ target: { closest: (selector) => selector.includes('data-note-form') ? form : null } });
+  observe([row, { ...row, id: 'other', symbol: 'SOL' }]);
+  assert.match(dialog.innerHTML, /name="note" value="draft"/);
+  assert.match(dialog.innerHTML, /name="tags" value="tag"/);
+  let failSave;
+  runtime.sendMessage = async (msg) => msg.type === 'vjp-save-note'
+    ? new Promise((resolve) => { failSave = () => resolve({ ok: false }); })
+    : { ok: true };
+  const submit = () => dialog.handlers.submit({ target: { closest: () => form }, preventDefault() {} });
+  const pendingSave = submit();
+  observe([row]);
+  failSave();
+  await pendingSave;
+  assert.match(dialog.innerHTML, /Save failed, retry/);
+  observe([row]);
+  assert.match(dialog.innerHTML, /Save failed, retry/);
+  assert.match(dialog.innerHTML, /name="note" value="draft"/);
+  dialog.handlers.change({ target: { closest: () => ({ dataset: { filter: 'symbol' }, value: 'SOL' }) } });
+  assert.match(dialog.innerHTML, /data-note-form="other"/);
+  assert.doesNotMatch(dialog.innerHTML, /Save failed/);
+  dialog.handlers.change({ target: { closest: () => ({ dataset: { filter: 'symbol' }, value: 'ETH' }) } });
+  runtime.sendMessage = async () => ({ ok: true });
+  await submit();
+  assert.doesNotMatch(dialog.innerHTML, /Save failed/);
+  assert.match(dialog.innerHTML, />Saved<\/button>/);
 });
 
 let passed = 0;

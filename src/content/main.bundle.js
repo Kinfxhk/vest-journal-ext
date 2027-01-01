@@ -148,7 +148,7 @@ function computeJournalStats(trades = [], referenceDateStr = null) {
   // genuinely infinite — never substitute a numeric cap.
   const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
-  const refDate = referenceDateStr || (list[0] ? toHktDateStr(list[0].exitTime) : toHktDateStr(Date.now()));
+  const refDate = referenceDateStr || toHktDateStr(Date.now());
   const todayRec = byDate.get(refDate) || { date: refDate, trades: 0, wins: 0, netPnl: 0 };
 
   const symbolBreakdown = [...bySymbol.values()]
@@ -436,13 +436,13 @@ function makeRng(seed) {
 function generateTradeCandles(trade, { barsBefore = 14, barsInside = 18, barsAfter = 10 } = {}) {
   const rng = makeRng(hashSeed(String(trade.id || trade.symbol)));
   const entryMs = Number(trade.entryTime);
-  const exitMs = Math.max(entryMs + 60_000, Number(trade.exitTime));
+  const exitMs = Math.max(entryMs, Number(trade.exitTime));
   const entryP = Number(trade.entryPrice);
   const exitP = Number(trade.exitPrice);
 
-  const stepMs = Math.max(60_000, Math.round((exitMs - entryMs) / barsInside));
+  if (exitMs === entryMs) barsInside = 0;
+  const stepMs = barsInside ? (exitMs - entryMs) / barsInside : 60_000;
   const totalBars = barsBefore + barsInside + barsAfter;
-  const startMs = entryMs - barsBefore * stepMs;
 
   const priceSpan = Math.abs(exitP - entryP);
   const volBase = Math.max(priceSpan * 0.14, entryP * 0.0018);
@@ -451,7 +451,7 @@ function generateTradeCandles(trade, { barsBefore = 14, barsInside = 18, barsAft
   let prevClose = entryP - (exitP - entryP) * 0.35 + (rng() - 0.5) * volBase * 2;
 
   for (let i = 0; i < totalBars; i += 1) {
-    const time = startMs + i * stepMs;
+    const time = entryMs + Math.round((i - barsBefore) * stepMs);
     const isEntryBar = i === barsBefore;
     const isExitBar = i === barsBefore + barsInside;
 
@@ -464,7 +464,7 @@ function generateTradeCandles(trade, { barsBefore = 14, barsInside = 18, barsAft
       if (i === barsBefore - 1) targetClose = entryP + (rng() - 0.5) * volBase * 0.35;
     } else if (i <= barsBefore + barsInside) {
       // Interpolate from entryP to exitP with realistic pullbacks
-      const t = (i - barsBefore) / barsInside;
+      const t = barsInside ? (i - barsBefore) / barsInside : 1;
       const wave = Math.sin(t * Math.PI * 2.2) * volBase * 1.25;
       targetClose = entryP + (exitP - entryP) * t + wave * (1 - Math.abs(2 * t - 1) * 0.6) + (rng() - 0.5) * volBase * 0.8;
       if (isEntryBar) targetClose = entryP + (exitP >= entryP ? 1 : -1) * volBase * 0.25;
@@ -632,6 +632,7 @@ const DICT = {
     tagPlaceholder: '標籤 (逗號分隔)',
     saveNote: '儲存',
     saved: '已儲存',
+    saveFailed: '儲存失敗，請重試',
     noTradesMatch: '沒有符合篩選條件的交易紀錄。',
     clearDemo: '清空示範數據',
     restoreDemo: '重新載入示範數據',
@@ -719,6 +720,7 @@ const DICT = {
     tagPlaceholder: 'Tags (comma separated)',
     saveNote: 'Save',
     saved: 'Saved',
+    saveFailed: 'Save failed, retry',
     noTradesMatch: 'No trades match the current filters.',
     clearDemo: 'Clear Demo Data',
     restoreDemo: 'Reload Demo Data',
@@ -965,8 +967,8 @@ __def("src/shared/candlestick-replay.js", () => {
 // `view = { start, count, yZoom, yPan }` and re-render on interaction.
 
 const { generateTradeCandles } = __req("src/shared/demo-data.js");
-const { formatHktDateTime, formatPrice, formatSignedUsd, getPnlPolarity, toHktDateStr } = __req("src/shared/journal-math.js");
-const { getRedFoldersForDate, parseHktEpochMs } = __req("src/shared/market-calendar.js");
+const { formatHktDateTime, formatPrice, formatSignedUsd, getPnlPolarity } = __req("src/shared/journal-math.js");
+const { RED_FOLDER_EVENTS, parseHktEpochMs } = __req("src/shared/market-calendar.js");
 
 /** Plot geometry, shared with the interaction controller (pixel <-> bar mapping). */
 const REPLAY_PAD = Object.freeze({ top: 38, right: 88, bottom: 34, left: 32 });
@@ -1107,15 +1109,11 @@ function renderCandlestickReplaySvg(trade, { width = 840, height = 340, locale =
   // Red Folder events inside the visible candle window
   const minTime = candles[start].time;
   const maxTime = candles[end - 1].time;
-  const tradeDate = toHktDateStr(trade.entryTime);
-  const rfEvents = getRedFoldersForDate(tradeDate).filter((ev) => {
-    const ms = ev.startMs ?? parseHktEpochMs(ev.date, ev.time);
-    return ms !== null && ms >= minTime && ms <= maxTime;
-  });
-
-  for (const ev of rfEvents) {
-    const ratio = (ev.startMs - minTime) / Math.max(1, maxTime - minTime);
-    const rxNum = pad.left + ratio * plotW;
+  for (const ev of RED_FOLDER_EVENTS) {
+    const ms = parseHktEpochMs(ev.date, ev.time);
+    if (ms === null || ms < minTime || ms > maxTime) continue;
+    const ratio = (ms - minTime) / Math.max(1, maxTime - minTime);
+    const rxNum = xForIdx(start + ratio * (count - 1));
     const rx = clampNum(rxNum, pad.left + 34, width - pad.right - 34).toFixed(1);
     parts.push(`<line x1="${rx}" y1="${pad.top - 6}" x2="${rx}" y2="${pad.top + plotH}" stroke="var(--vjp-neg, #ef4444)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85" />`);
     const rfLabel = `${ev.short} ${ev.time}`;
@@ -1604,7 +1602,7 @@ function renderTradeTableShell(trades, { symbols = [], filters = {}, notesMap = 
                 <td data-value="${escapeHtml(sideLabel)}"><span class="vjp-side-tag ${sideLabel === 'LONG' ? 'is-long' : 'is-short'}">${escapeHtml(sideLabel)}</span></td>
                 <td class="vjp-mono vjp-num" data-value="${tr.entryPrice}">${escapeHtml(formatPrice(tr.entryPrice))}</td>
                 <td class="vjp-mono vjp-num" data-value="${tr.exitPrice}">${escapeHtml(formatPrice(tr.exitPrice))}</td>
-                <td class="vjp-mono vjp-num" data-value="${tr.size}">${escapeHtml(String(tr.size))}</td>
+                <td class="vjp-mono vjp-num" data-value="${tr.size ?? ''}">${escapeHtml(tr.size ?? '--')}</td>
                 <td class="vjp-mono" data-value="${tr.exitTime - tr.entryTime}">${escapeHtml(hold)}</td>
                 <td class="vjp-mono vjp-num ${pnlClass}" data-value="${tr.netPnl}">${escapeHtml(formatSignedUsd(tr.netPnl))}</td>
                 <td class="vjp-note-cell">
@@ -1709,7 +1707,7 @@ __def("src/ui/journal-modal.js", () => {
 const { ABOUT_CREDITS, DEFAULT_LOCALE, DEFAULT_THEME, EXT_VERSION } = __req("src/shared/constants.js");
 const { t } = __req("src/shared/i18n.js");
 const { getThemeMeta, normalizeThemeId, THEMES } = __req("src/shared/themes.js");
-const { computeJournalStats, filterTrades, formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd, getPnlClass } = __req("src/shared/journal-math.js");
+const { computeJournalStats, filterTrades, formatHktDateTime, formatHoldDuration, formatPrice, formatSignedUsd, getPnlClass, toHktDateStr } = __req("src/shared/journal-math.js");
 const { computeReplayGeometry, getReplayBarCount, renderCandlestickReplaySvg, REPLAY_PAD } = __req("src/shared/candlestick-replay.js");
 const { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } = __req("src/shared/demo-data.js");
 const { renderDynamicIslandHtml } = __req("src/ui/dynamic-island.js");
@@ -1812,24 +1810,25 @@ function mountVestJournalApp({
     demoDismissed,
     nowMs,
     referenceDate,
-    calYear: 2026,
-    calMonth: 11, // Dec 2026
+    calYear: null,
+    calMonth: null,
     filters: { symbol: 'ALL', side: 'ALL', outcome: 'ALL', date: '', query: '' },
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
-    saveToast: false,
+    noteSaves: new Map(),
+    noteDraft: null,
     isRefreshing: false,
     lastRefreshAt: 0,
     chartViews: new Map(), // tradeId -> { start, count, yZoom, yPan }
     toastText: '',
   };
 
-  // Initialize calendar month to latest trade if available
-  if (state.trades[0]?.exitTime) {
-    const d = new Date(state.trades[0].exitTime + 8 * 3600_000);
+  function resetCalendar() {
+    const d = new Date((state.trades[0]?.exitTime ?? state.nowMs) + 8 * 3600_000);
     state.calYear = d.getUTCFullYear();
     state.calMonth = d.getUTCMonth();
   }
+  resetCalendar();
 
   const host = document.createElement('div');
   host.className = 'vjp-root';
@@ -1874,16 +1873,11 @@ function mountVestJournalApp({
   }
 
   function getSelectedTrade(filtered) {
-    return (
-      state.trades.find((tr) => tr.id === state.selectedTradeId) ||
-      filtered[0] ||
-      state.trades[0] ||
-      null
-    );
+    return filtered.find((tr) => tr.id === state.selectedTradeId) || filtered[0] || null;
   }
 
   function renderIsland() {
-    const stats = computeJournalStats(state.trades, state.referenceDate);
+    const stats = computeJournalStats(state.trades, state.referenceDate || toHktDateStr(state.nowMs));
     islandEl.innerHTML = renderDynamicIslandHtml({
       stats,
       locale: state.locale,
@@ -1920,10 +1914,10 @@ function mountVestJournalApp({
         <section class="vjp-replay-pane">
           <div class="vjp-pane-head"><div class="vjp-pane-title">${escapeHtml(t(state.locale, 'replayTitle'))}</div></div>
           <div class="vjp-replay-empty">
-            <div class="vjp-empty-title">${escapeHtml(t(state.locale, 'emptyNoTrades'))}</div>
+            <div class="vjp-empty-title">${escapeHtml(t(state.locale, state.trades.length ? 'noTradesMatch' : 'emptyNoTrades'))}</div>
             <p class="vjp-empty-hint">${escapeHtml(t(state.locale, 'emptyNoTradesHint'))}</p>
             ${
-              state.demoDismissed
+              state.demoDismissed && !state.trades.length
                 ? `<button type="button" class="vjp-btn-ghost" data-restore-demo>${escapeHtml(t(state.locale, 'restoreDemo'))}</button>`
                 : ''
             }
@@ -1934,8 +1928,10 @@ function mountVestJournalApp({
 
     const pnlClass = getPnlClass(selectedTrade.netPnl);
     const saved = state.notesMap[selectedTrade.id] || {};
-    const noteVal = saved.note ?? selectedTrade.note ?? '';
-    const tagsVal = (saved.tags ?? selectedTrade.tags ?? []).join(', ');
+    const saveLabel = state.noteSaves.get(selectedTrade.id)?.label || 'saveNote';
+    const draft = state.noteDraft?.id === selectedTrade.id ? state.noteDraft : null;
+    const noteVal = draft?.note ?? saved.note ?? selectedTrade.note ?? '';
+    const tagsVal = draft?.tags ?? (saved.tags ?? selectedTrade.tags ?? []).join(', ');
     const liveSynced = state.liveSyncedTradeId === selectedTrade.id;
     const view = getChartView(selectedTrade);
 
@@ -1972,14 +1968,14 @@ function mountVestJournalApp({
         <form class="vjp-note-editor" data-note-form="${escapeHtml(selectedTrade.id)}">
           <input type="text" class="vjp-note-input" name="note" value="${escapeHtml(noteVal)}" placeholder="${escapeHtml(t(state.locale, 'notePlaceholder'))}" aria-label="${escapeHtml(t(state.locale, 'colNotes'))}" />
           <input type="text" class="vjp-tag-input" name="tags" value="${escapeHtml(tagsVal)}" placeholder="${escapeHtml(t(state.locale, 'tagPlaceholder'))}" aria-label="Tags" />
-          <button type="submit" class="vjp-btn-primary">${escapeHtml(state.saveToast ? t(state.locale, 'saved') : t(state.locale, 'saveNote'))}</button>
+          <button type="submit" class="vjp-btn-primary">${escapeHtml(t(state.locale, saveLabel))}</button>
         </form>
       </section>
     `;
   }
 
   function renderDialog() {
-    const stats = computeJournalStats(state.trades, state.referenceDate);
+    const stats = computeJournalStats(state.trades, state.referenceDate || toHktDateStr(state.nowMs));
     const symbols = [...new Set(state.trades.map((tr) => tr.symbol))].sort();
     const filtered = filterTrades(state.trades, state.filters, state.notesMap);
     const selectedTrade = getSelectedTrade(filtered);
@@ -2321,6 +2317,7 @@ function mountVestJournalApp({
       state.chartViews.clear();
       state.referenceDate = null;
       state.nowMs = Date.now();
+      resetCalendar();
       await onClearDemo();
       renderAll();
       showToast(t(state.locale, 'demoCleared'));
@@ -2334,6 +2331,7 @@ function mountVestJournalApp({
       state.selectedTradeId = DEMO_TRADES[0]?.id || null;
       state.referenceDate = DEMO_REFERENCE_DATE;
       state.nowMs = DEMO_REFERENCE_NOW_MS;
+      resetCalendar();
       state.chartViews.clear();
       await onRestoreDemo();
       renderAll();
@@ -2482,6 +2480,12 @@ function mountVestJournalApp({
   });
 
   dialog.addEventListener('input', (e) => {
+    const form = e.target.closest('form[data-note-form]');
+    if (form) {
+      // A history observation or a delayed save acknowledgement can repaint the editor.
+      state.noteDraft = { id: form.dataset.noteForm, note: form.elements.note.value, tags: form.elements.tags.value };
+      return;
+    }
     const inp = e.target.closest('input[data-filter="query"]');
     if (!inp) return;
     state.filters.query = inp.value;
@@ -2504,12 +2508,27 @@ function mountVestJournalApp({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    state.notesMap[tradeId] = { note, tags, updatedAt: Date.now() };
-    await onSaveNote(tradeId, state.notesMap[tradeId]);
-    state.saveToast = true;
+    const draft = state.noteDraft;
+    const entry = { note, tags, updatedAt: Date.now() };
+    // The form can be replaced while the worker is writing. Track the latest save per trade.
+    const save = { label: 'saveNote' };
+    state.noteSaves.set(tradeId, save);
+    try {
+      await onSaveNote(tradeId, entry);
+    } catch {
+      if (state.noteSaves.get(tradeId) !== save) return;
+      save.label = 'saveFailed';
+      renderDialog();
+      return;
+    }
+    if (state.noteSaves.get(tradeId) !== save) return;
+    if (draft?.id === tradeId && state.noteDraft === draft) state.noteDraft = null;
+    state.notesMap[tradeId] = entry;
+    save.label = 'saved';
     renderDialog();
     setTimeout(() => {
-      state.saveToast = false;
+      if (state.noteSaves.get(tradeId) !== save) return;
+      state.noteSaves.delete(tradeId);
       if (dialog.open) renderDialog();
     }, 1500);
   });
@@ -2525,11 +2544,17 @@ function mountVestJournalApp({
       renderDialog();
     },
     setTrades(nextTrades, { isDemo: nextDemo = false } = {}) {
+      const firstLiveBatch = !nextDemo && (state.isDemo || !state.trades.length);
       state.trades = [...nextTrades];
       state.isDemo = nextDemo;
       if (!nextDemo) {
         state.demoDismissed = false;
         state.referenceDate = null;
+        state.nowMs = Date.now();
+      }
+      if (firstLiveBatch) {
+        state.filters = { symbol: 'ALL', side: 'ALL', outcome: 'ALL', date: '', query: '' };
+        resetCalendar();
       }
       if (!state.trades.some((tr) => tr.id === state.selectedTradeId)) {
         state.selectedTradeId = state.trades[0]?.id || null;
@@ -2545,6 +2570,7 @@ function mountVestJournalApp({
       renderAll();
     },
     tick(nextNowMs = Date.now()) {
+      if (state.isDemo) return;
       state.nowMs = nextNowMs;
       renderIsland();
     },
@@ -2623,7 +2649,17 @@ function injectReadOnlyBridge(onObservedTrades) {
   s.dataset.vjpNonce = bridgeCmdToken;
   s.async = false;
   s.addEventListener('load', () => s.remove(), { once: true });
-  (document.head || document.documentElement).append(s);
+  const root = document.head || document.documentElement;
+  if (root) {
+    root.append(s);
+  } else {
+    const observer = new MutationObserver(() => {
+      if (!document.documentElement) return;
+      observer.disconnect();
+      document.documentElement.append(s);
+    });
+    observer.observe(document, { childList: true });
+  }
 }
 
 /** Send a Layer A highlight request to the MAIN-world TradingView hook (with timeout fallback). */
@@ -2705,7 +2741,10 @@ function requestTradeHistoryRefresh({ timeoutMs = 6000 } = {}) {
 
 const numOrNull = (v) => {
   if (v === null || v === undefined || v === '') return null;
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/[,\s_$]/g, ''));
+  if (typeof v !== 'number' && typeof v !== 'string') return null;
+  const cleaned = typeof v === 'string' ? v.replace(/[,\s_$]/g, '') : v;
+  if (cleaned === '') return null;
+  const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
 };
 
@@ -2794,6 +2833,8 @@ function pickArray(payload) {
 const IGNORED_VEST_ENDPOINT_RE =
   /\/(?:positions\/(?:open(?:ed)?|active|live|current)|(?:open(?:ed)?|active|live)-positions|orders\/(?:open(?:ed)?|active|pending|working)|(?:open(?:ed)?|active|pending|working)-orders|orderbook|depth|candles|klines|tickers|balances?)(?:[/?#]|$)/i;
 
+const TRADE_ID_KEYS = ['tradeId', 'trade_id', 'positionId', 'position_id', 'orderId', 'order_id', 'fillId', 'fill_id', 'uuid'];
+
 const NON_CLOSED_STATUS_RE =
   /^(OPEN|OPENED|ACTIVE|LIVE|PENDING|NEW|WORKING|UNFILLED|PARTIAL(?:LY)?_?FILLED|CANCEL(?:LED|ED)|REJECTED|EXPIRED)$/i;
 
@@ -2809,7 +2850,7 @@ function isIgnoredVestUrl(rawUrl) {
 }
 
 /** Normalize Vest closed positions / fills / history payload into Vest Journal Pro trade records. */
-function normalizeVestPayload(payload, { url = '' } = {}) {
+function normalizeVestPayload(payload, { url = '', fromCache = false } = {}) {
   if (url && isIgnoredVestUrl(url)) return [];
   const arr = pickArray(payload).slice(0, 1000);
   const out = [];
@@ -2853,7 +2894,15 @@ function normalizeVestPayload(payload, { url = '' } = {}) {
       'size', 'qty', 'quantity', 'amount', 'volume', 'contracts', 'filledQty', 'filled_qty', 'executedQty', 'executed_qty',
     ]);
     const absSize = sizeRaw !== null ? Math.abs(sizeRaw) : 0;
-    const sideRaw = firstStr(row, ['side', 'positionSide', 'position_side', 'direction', 'orderSide', 'order_side']);
+    // A closing order's side is opposite to the position it closes.
+    const positionSide = firstStr(row, ['positionSide', 'position_side']) ?? firstStr(row.position, ['side', 'direction']);
+    const reportedSide = firstStr(row, ['side', 'direction', 'orderSide', 'order_side']);
+    const sideRaw = positionSide ?? reportedSide;
+    // Preserve the distinction between a BUY/SELL order and a directional
+    // LONG/SHORT observation after both have been normalized and cached.
+    const orderDirection = /^(BUY|BID)$/i.test(reportedSide) ? 'LONG'
+      : /^(SELL|ASK)$/i.test(reportedSide) ? 'SHORT'
+      : fromCache && ['LONG', 'SHORT'].includes(raw.orderDirection) ? raw.orderDirection : null;
     let side;
     if (sideRaw) {
       const s = sideRaw.toUpperCase();
@@ -2867,36 +2916,55 @@ function normalizeVestPayload(payload, { url = '' } = {}) {
     }
 
     let netPnl = firstNum(row, [
-      'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
+      'netPnl', 'net_pnl', 'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl',
       'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
     ]);
+    const fallbackPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
+    // Older caches stored the calculation but no provenance. Only infer it
+    // on an exact match, and never override a known exchange value.
+    const calculatedPnl = netPnl === null || (fromCache && (raw.calculatedPnl === true ||
+      (raw.calculatedPnl === undefined && absSize > 0 && raw.netPnl === fallbackPnl)));
     if (netPnl === null) {
-      if (absSize > 0 && entryPrice > 0 && exitPrice > 0) {
-        netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
-      } else {
-        netPnl = 0;
-      }
+      if (!absSize) continue; // Unknown PnL is not a breakeven trade.
+      netPnl = fallbackPnl;
+      if (!Number.isFinite(netPnl)) continue;
     }
 
     const startMs = Math.min(entryTime ?? closedAt, closedAt);
-    const id =
-      firstStr(row, [
-        'id', 'tradeId', 'trade_id', 'positionId', 'position_id', 'orderId', 'order_id', 'fillId', 'fill_id', 'uuid',
-      ]) || `${readSymbol(row)}-${closedAt}`;
+    const fullSymbol = readSymbol(row);
+    const symbol = fullSymbol.slice(0, 24);
+    // Instrument and market metadata can have their own unrelated id.
+    const id = firstStr(raw, ['id']) ?? firstStr(raw, TRADE_ID_KEYS) ?? firstStr(row, TRADE_ID_KEYS) ??
+      firstStr(row.position, ['id']) ?? firstStr(row.trade, ['id']) ??
+      firstStr(row.fill, ['id']) ?? firstStr(row.order, ['id']) ??
+      `${symbol}-${closedAt}-${side}-${startMs}`;
+    // Reproduce the old flattened ID while the original nested fields are available.
+    // The worker receives normalized rows, so retain the hint through that second pass.
+    const legacyId = (fromCache && firstStr(raw, ['legacyId'])) ||
+      (firstStr(row, ['id', ...TRADE_ID_KEYS]) ?? `${fullSymbol}-${closedAt}`).slice(0, 64);
+    const sourceId = fromCache && firstStr(raw, ['sourceId']);
     const key = `${id}|${closedAt}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
     out.push({
-      id: String(id).slice(0, 64),
-      symbol: readSymbol(row).slice(0, 24),
+      id,
+      ...(legacyId !== id && { legacyId }),
+      ...(sourceId && { sourceId }),
+      ...(sourceId && Array.isArray(raw.supersededIds) && {
+        supersededIds: raw.supersededIds.filter(id => typeof id === 'string' && id !== sourceId),
+      }),
+      symbol,
       side,
+      orderDirection,
+      ...(positionSide && { positionSide: side }),
       entryTime: startMs,
       exitTime: closedAt,
       entryPrice,
       exitPrice,
-      size: absSize > 0 ? absSize : 1,
+      size: absSize || null,
       netPnl,
+      calculatedPnl,
       tags: Array.isArray(row.tags) ? row.tags : [],
       note: typeof row.note === 'string' ? row.note : '',
       dateStr: toHktDateStr(closedAt),
@@ -2907,37 +2975,132 @@ function normalizeVestPayload(payload, { url = '' } = {}) {
   return out;
 }
 
+function signatureKey(trade, side) {
+  return `sig:${trade.symbol || 'UNKNOWN'}|${side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
+}
+
 /** Stable deduplication key for a normalized trade record. */
 function getTradeKey(trade) {
   if (!trade || typeof trade !== 'object') return '';
-  const id = typeof trade.id === 'string' ? trade.id.trim() : String(trade.id || '').trim();
+  // An upgraded row keeps its original id for note and selection lookups.
+  const id = String(trade.sourceId || trade.id || '').trim();
   const synthetic = `${trade.symbol}-${trade.exitTime}`;
-  if (id && id !== synthetic) return `id:${id}`;
-  return `sig:${trade.symbol || 'UNKNOWN'}|${trade.side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
+  const signatureId = `${synthetic}-${trade.side}-${trade.entryTime}`;
+  if (id && id !== synthetic && id !== signatureId) return `id:${id}`;
+  return signatureKey(trade, trade.side);
 }
 
 /** Sanitize cached trade records (drops any pre-v1.0.4 corrupted rows with zero/negative prices or open status). */
 function sanitizeCachedTrades(rawTrades) {
   if (!Array.isArray(rawTrades) || rawTrades.length === 0) return [];
-  return normalizeVestPayload(rawTrades);
+  return normalizeVestPayload(rawTrades, { fromCache: true });
+}
+
+function sameClose(a, b) {
+  return a.symbol === b.symbol && a.entryTime === b.entryTime && a.exitTime === b.exitTime;
+}
+
+function sameFill(a, b) {
+  // A legacy instrument ID alone can refer to many closes. Side and PnL may be corrected.
+  return sameClose(a, b) && a.entryPrice === b.entryPrice && a.exitPrice === b.exitPrice &&
+    // Older captures defaulted missing size to one. Either tab may still have that row.
+    (a.size === b.size || (a.size === 1 && b.size === null) || (a.size === null && b.size === 1));
+}
+
+function isReplay(owner, tr) {
+  return sameFill(owner, tr) && (owner.side === tr.side ||
+    (owner.positionSide && !tr.positionSide && (tr.orderDirection || owner.orderDirection === tr.side)));
+}
+
+function reconcileLegacyKeys(map, byId, incoming) {
+  // Decide matches for the whole batch so an opposite-side fill cannot steal an exact match.
+  const incomingKeys = new Set(incoming.map(getTradeKey));
+  const upgrades = new Map();
+  for (const tr of incoming) {
+    const key = getTradeKey(tr);
+    // A refresh can also bring back a row already upgraded by another tab.
+    let candidate = byId.get(tr.sourceId ? tr.id : tr.legacyId);
+    // A new trade ID may supersede a position ID. Never displace another
+    // known current ID, or reinterpret a confirmed opposite position.
+    if (candidate?.sourceId && map.has(key)) candidate = null;
+    if (!candidate && !map.has(key) && tr.positionSide && key.startsWith('sig:')) {
+      const opposite = map.get(signatureKey(tr, tr.side === 'LONG' ? 'SHORT' : 'LONG'));
+      if (opposite?.orderDirection && !opposite.positionSide) candidate = opposite;
+    }
+    if (!candidate || !sameFill(candidate, tr)) continue;
+    if (candidate.side !== tr.side) {
+      // A pre-upgrade synthetic ID has no provenance. Only correct it if
+      // the new observation also identifies its original closing order.
+      const oldSynthetic = !candidate.sourceId && candidate.id === `${candidate.symbol}-${candidate.exitTime}`;
+      if (!tr.positionSide || candidate.positionSide || tr.orderDirection !== candidate.side ||
+          (!candidate.orderDirection && !oldSynthetic)) continue;
+    }
+    const oldKey = getTradeKey(candidate);
+    if (incomingKeys.has(oldKey)) continue;
+    const match = upgrades.get(oldKey);
+    if (!match || (match.side !== candidate.side && tr.side === candidate.side)) {
+      upgrades.set(oldKey, tr);
+    }
+  }
+  for (const [oldKey, tr] of upgrades) {
+    map.set(getTradeKey(tr), map.get(oldKey));
+    map.delete(oldKey);
+  }
 }
 
 /** Upsert newly observed closed trades into existing cached trades by stable trade key. */
 function mergeTrades(existingTrades = [], incomingTrades = []) {
   const map = new Map();
-  for (const tr of sanitizeCachedTrades(existingTrades)) {
+  const byId = new Map();
+  const superseded = new Map();
+  for (const { legacyId, ...tr } of sanitizeCachedTrades(existingTrades)) {
     map.set(getTradeKey(tr), tr);
+    byId.set(tr.id, tr);
+    for (const id of tr.supersededIds || []) superseded.set(id, tr);
   }
-  for (const tr of sanitizeCachedTrades(incomingTrades)) {
+  const incoming = sanitizeCachedTrades(incomingTrades).map(tr => {
+    const current = superseded.get(tr.sourceId || tr.id);
+    // Either endpoint can report corrections. Route known aliases through the
+    // normal upsert without changing the current key or the original note ID.
+    if (!current || map.has(getTradeKey(tr)) || !sameClose(current, tr) ||
+        (current.positionSide && tr.positionSide && current.positionSide !== tr.positionSide)) return tr;
+    return { ...tr, sourceId: current.sourceId };
+  });
+  reconcileLegacyKeys(map, byId, incoming);
+  for (const { legacyId, ...tr } of incoming) {
     const key = getTradeKey(tr);
     const prev = map.get(key);
     if (prev) {
+      // Remember replaced IDs across tabs. IDs first seen together can be distinct fills.
+      const sourceId = tr.sourceId || tr.id;
+      if (prev.sourceId && (prev.sourceId !== sourceId || tr.supersededIds)) {
+        const ids = new Set([...(prev.supersededIds || []), prev.sourceId, ...(tr.supersededIds || [])]);
+        ids.delete(sourceId);
+        tr.supersededIds = [...ids];
+      }
+      // Unconfirmed legacy rows could contain a calculation with the wrong sign.
+      const legacy = !prev.sourceId && !prev.positionSide && getTradeKey(prev) !== key;
+      if (!legacy && tr.calculatedPnl && !prev.calculatedPnl) {
+        tr.netPnl = prev.netPnl;
+        tr.calculatedPnl = false;
+      }
+      if (prev.positionSide && !tr.positionSide) {
+        if (tr.calculatedPnl && tr.side !== prev.positionSide) tr.netPnl = -tr.netPnl;
+        tr.side = prev.positionSide;
+      }
       map.set(key, {
         ...prev,
         ...tr,
+        id: prev.id,
+        ...(prev.id !== tr.id && { sourceId }),
         tags: tr.tags && tr.tags.length > 0 ? tr.tags : prev.tags || [],
         note: tr.note ? tr.note : prev.note || '',
       });
+    } else if (byId.get(tr.id)?.sourceId) {
+      // The original signature is already a note ID on a corrected row. Ignore a replay
+      // of its weaker observation, but give a confirmed opposite fill its own note ID.
+      if (isReplay(byId.get(tr.id), tr)) continue;
+      map.set(key, { ...tr, id: key, sourceId: tr.id });
     } else {
       map.set(key, tr);
     }
@@ -2958,7 +3121,7 @@ async function loadLocalJournalState() {
     const cachedTrades = sanitizeCachedTrades(rawCached);
     if (rawCached.length > 0 && cachedTrades.length !== rawCached.length) {
       // Persist cleaned cache immediately so pre-v1.0.4 corrupted rows are removed on first load.
-      await saveLocalCachedTrades(cachedTrades);
+      await saveLocalCachedTrades([]); // Re-sanitize the latest storage state inside the worker.
     }
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
@@ -2974,9 +3137,10 @@ async function loadLocalJournalState() {
 
 async function saveLocalCachedTrades(trades) {
   try {
-    await chrome.storage.local.set({ [STORAGE_KEYS.cachedTrades]: Array.isArray(trades) ? trades.slice(0, 1000) : [] });
+    const result = await chrome.runtime.sendMessage({ type: 'vjp-merge-trades', trades });
+    return result?.ok === true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
@@ -2989,13 +3153,8 @@ async function saveLocalDemoDismissed(flag) {
 }
 
 async function saveLocalNote(tradeId, entry) {
-  try {
-    const res = await chrome.storage.local.get([STORAGE_KEYS.notes]);
-    const notes = { ...(res[STORAGE_KEYS.notes] || {}), [tradeId]: entry };
-    await chrome.storage.local.set({ [STORAGE_KEYS.notes]: notes });
-  } catch {
-    // ignore
-  }
+  const result = await chrome.runtime.sendMessage({ type: 'vjp-save-note', tradeId, entry });
+  if (!result?.ok) throw new Error('NOTE_SAVE_FAILED');
 }
 
 async function saveLocalLocale(locale) {
@@ -3033,7 +3192,6 @@ const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveCha
   let app = null;
   let stateLoaded = false;
   let liveTrades = [];
-  let hasLiveSession = false;
   const pendingBatches = [];
 
   function onObservedTrades(observedTrades) {
@@ -3042,14 +3200,13 @@ const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveCha
       pendingBatches.push(observedTrades);
       return;
     }
-    const prevCount = liveTrades.length;
+    const previousIds = new Set(liveTrades.map((tr) => tr.id));
     liveTrades = mergeTrades(liveTrades, observedTrades);
-    saveLocalCachedTrades(liveTrades);
-    hasLiveSession = liveTrades.length > 0;
+    void saveLocalCachedTrades(observedTrades);
     if (app) {
       app.setTrades(liveTrades, { isDemo: false });
-      const added = Math.max(0, liveTrades.length - prevCount);
-      app.toast(String(added > 0 ? added : observedTrades.length));
+      const added = liveTrades.filter((tr) => !previousIds.has(tr.id)).length;
+      if (added) app.toast(String(added));
     }
   }
 
@@ -3060,14 +3217,15 @@ const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveCha
       resolve();
       return;
     }
-    const mo = new MutationObserver(() => {
-      if (document.body) {
-        mo.disconnect();
-        resolve();
-      }
-    });
-    mo.observe(document.documentElement, { childList: true, subtree: true });
-    document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+    const ready = () => {
+      if (!document.body) return;
+      mo.disconnect();
+      document.removeEventListener('DOMContentLoaded', ready);
+      resolve();
+    };
+    const mo = new MutationObserver(ready);
+    mo.observe(document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', ready, { once: true });
   });
 
   const saved = await loadLocalJournalState();
@@ -3076,37 +3234,30 @@ const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveCha
   if (pendingBatches.length > 0) {
     for (const batch of pendingBatches) {
       liveTrades = mergeTrades(liveTrades, batch);
+      void saveLocalCachedTrades(batch);
     }
     pendingBatches.length = 0;
-    saveLocalCachedTrades(liveTrades);
   }
 
-  hasLiveSession = liveTrades.length > 0;
+  const hasLiveSession = liveTrades.length > 0;
   const initialTrades = hasLiveSession ? liveTrades : saved.demoDismissed ? [] : DEMO_TRADES;
   const isDemo = !hasLiveSession && !saved.demoDismissed;
 
   async function handleRefreshTrades() {
+    const previousIds = new Set(liveTrades.map((tr) => tr.id));
     const latestSaved = await loadLocalJournalState();
-    if (latestSaved.cachedTrades.length > 0) {
-      liveTrades = mergeTrades(liveTrades, latestSaved.cachedTrades);
-    }
+    liveTrades = mergeTrades(liveTrades, latestSaved.cachedTrades);
     const res = await requestTradeHistoryRefresh();
-    if (res.ok) {
-      const prevCount = liveTrades.length;
-      if (res.trades.length > 0) {
-        liveTrades = mergeTrades(liveTrades, res.trades);
-        await saveLocalCachedTrades(liveTrades);
-        hasLiveSession = liveTrades.length > 0;
-        if (app) app.setTrades(liveTrades, { isDemo: false });
-      }
-      const added = Math.max(0, liveTrades.length - prevCount);
-      return { ok: true, added, total: liveTrades.length };
+    let persisted = true;
+    if (res.ok && res.trades.length > 0) {
+      liveTrades = mergeTrades(liveTrades, res.trades);
+      persisted = await saveLocalCachedTrades(res.trades);
     }
-    if (liveTrades.length > 0 && app) {
-      hasLiveSession = true;
-      app.setTrades(liveTrades, { isDemo: false });
-    }
-    return { ok: false, reason: res.reason || 'no_captured_endpoint', total: liveTrades.length };
+    if (liveTrades.length > 0 && app) app.setTrades(liveTrades, { isDemo: false });
+    if (!persisted) return { ok: false, reason: 'storage_error', total: liveTrades.length };
+    if (!res.ok) return { ok: false, reason: res.reason || 'no_captured_endpoint', total: liveTrades.length };
+    const added = liveTrades.filter((tr) => !previousIds.has(tr.id)).length;
+    return { ok: true, added, total: liveTrades.length };
   }
 
   app = mountVestJournalApp({
@@ -3117,8 +3268,8 @@ const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveCha
     theme: saved.theme,
     isDemo,
     demoDismissed: saved.demoDismissed,
-    nowMs: hasLiveSession ? Date.now() : DEMO_REFERENCE_NOW_MS,
-    referenceDate: hasLiveSession ? null : DEMO_REFERENCE_DATE,
+    nowMs: isDemo ? DEMO_REFERENCE_NOW_MS : Date.now(),
+    referenceDate: isDemo ? DEMO_REFERENCE_DATE : null,
     openOnMount: false,
     onSaveNote: saveLocalNote,
     onLocaleChange: saveLocalLocale,
@@ -3131,7 +3282,7 @@ const { injectReadOnlyBridge, loadLocalJournalState, mergeTrades, requestLiveCha
 
   // Refresh Dynamic Island Red Folder countdown every 30s in live mode
   setInterval(() => {
-    if (hasLiveSession) app.tick(Date.now());
+    app.tick(Date.now());
   }, 30_000);
 
   // Allow extension popup to open the Journal modal

@@ -40,7 +40,7 @@ export function renderTradeTableShell(trades, { symbols = [], filters = {}, note
                 <td data-value="${escapeHtml(sideLabel)}"><span class="vjp-side-tag ${sideLabel === 'LONG' ? 'is-long' : 'is-short'}">${escapeHtml(sideLabel)}</span></td>
                 <td class="vjp-mono vjp-num" data-value="${tr.entryPrice}">${escapeHtml(formatPrice(tr.entryPrice))}</td>
                 <td class="vjp-mono vjp-num" data-value="${tr.exitPrice}">${escapeHtml(formatPrice(tr.exitPrice))}</td>
-                <td class="vjp-mono vjp-num" data-value="${tr.size}">${escapeHtml(String(tr.size))}</td>
+                <td class="vjp-mono vjp-num" data-value="${tr.size ?? ''}">${escapeHtml(tr.size ?? '--')}</td>
                 <td class="vjp-mono" data-value="${tr.exitTime - tr.entryTime}">${escapeHtml(hold)}</td>
                 <td class="vjp-mono vjp-num ${pnlClass}" data-value="${tr.netPnl}">${escapeHtml(formatSignedUsd(tr.netPnl))}</td>
                 <td class="vjp-note-cell">
