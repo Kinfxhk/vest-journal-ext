@@ -310,7 +310,13 @@ export function normalizeVestPayload(payload, { url = '', fromCache = false } = 
     const absSize = sizeRaw !== null ? Math.abs(sizeRaw) : 0;
     // A closing order's side is opposite to the position it closes.
     const positionSide = firstStr(row, ['positionSide', 'position_side']) ?? firstStr(row.position, ['side', 'direction']);
-    const sideRaw = positionSide ?? firstStr(row, ['side', 'direction', 'orderSide', 'order_side']);
+    const reportedSide = firstStr(row, ['side', 'direction', 'orderSide', 'order_side']);
+    const sideRaw = positionSide ?? reportedSide;
+    // Preserve the distinction between a BUY/SELL order and a directional
+    // LONG/SHORT observation after both have been normalized and cached.
+    const orderDirection = /^(BUY|BID)$/i.test(reportedSide) ? 'LONG'
+      : /^(SELL|ASK)$/i.test(reportedSide) ? 'SHORT'
+      : fromCache && ['LONG', 'SHORT'].includes(raw.orderDirection) ? raw.orderDirection : null;
     let side;
     if (sideRaw) {
       const s = sideRaw.toUpperCase();
@@ -327,6 +333,7 @@ export function normalizeVestPayload(payload, { url = '', fromCache = false } = 
       'netPnl', 'net_pnl', 'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl',
       'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
     ]);
+    const calculatedPnl = netPnl === null || (fromCache && raw.calculatedPnl === true);
     if (netPnl === null) {
       if (!absSize) continue; // Unknown PnL is not a breakeven trade.
       netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
@@ -356,6 +363,7 @@ export function normalizeVestPayload(payload, { url = '', fromCache = false } = 
       ...(sourceId && { sourceId }),
       symbol,
       side,
+      orderDirection,
       ...(positionSide && { positionSide: side }),
       entryTime: startMs,
       exitTime: closedAt,
@@ -363,6 +371,7 @@ export function normalizeVestPayload(payload, { url = '', fromCache = false } = 
       exitPrice,
       size: absSize || null,
       netPnl,
+      calculatedPnl,
       tags: Array.isArray(row.tags) ? row.tags : [],
       note: typeof row.note === 'string' ? row.note : '',
       dateStr: toHktDateStr(closedAt),
@@ -398,7 +407,8 @@ function sameFill(a, b) {
   // A legacy instrument ID alone can refer to many closes. Side and PnL may be corrected.
   return a.symbol === b.symbol && a.entryTime === b.entryTime && a.exitTime === b.exitTime &&
     a.entryPrice === b.entryPrice && a.exitPrice === b.exitPrice &&
-    (a.size === b.size || (a.size === 1 && b.size === null)); // Older captures defaulted missing size to one.
+    // Older captures defaulted missing size to one. Either tab may still have that row.
+    (a.size === b.size || (a.size === 1 && b.size === null) || (a.size === null && b.size === 1));
 }
 
 function reconcileLegacyKeys(map, byId, incoming) {
@@ -409,13 +419,21 @@ function reconcileLegacyKeys(map, byId, incoming) {
     const key = getTradeKey(tr);
     // A refresh can also bring back a row already upgraded by another tab.
     let candidate = byId.get(tr.sourceId ? tr.id : tr.legacyId);
-    if (candidate?.sourceId) candidate = null;
+    // A new trade ID may supersede a position ID. Never displace another
+    // known current ID, or reinterpret a confirmed opposite position.
+    if (candidate?.sourceId && map.has(key)) candidate = null;
     if (!candidate && !map.has(key) && tr.positionSide && key.startsWith('sig:')) {
-      // A first observation may only have supplied the closing order side.
       const opposite = map.get(signatureKey(tr, tr.side === 'LONG' ? 'SHORT' : 'LONG'));
-      if (!opposite?.positionSide) candidate = opposite;
+      if (opposite?.orderDirection && !opposite.positionSide) candidate = opposite;
     }
     if (!candidate || !sameFill(candidate, tr)) continue;
+    if (candidate.side !== tr.side) {
+      // A pre-upgrade synthetic ID has no provenance. Only correct it if
+      // the new observation also identifies its original closing order.
+      const oldSynthetic = !candidate.sourceId && candidate.id === `${candidate.symbol}-${candidate.exitTime}`;
+      if (!tr.positionSide || candidate.positionSide || tr.orderDirection !== candidate.side ||
+          (!candidate.orderDirection && !oldSynthetic)) continue;
+    }
     const oldKey = getTradeKey(candidate);
     if (incomingKeys.has(oldKey)) continue;
     const match = upgrades.get(oldKey);
@@ -443,6 +461,15 @@ export function mergeTrades(existingTrades = [], incomingTrades = []) {
     const key = getTradeKey(tr);
     const prev = map.get(key);
     if (prev) {
+      if (prev.positionSide && !tr.positionSide) {
+        if (tr.calculatedPnl && !prev.calculatedPnl) {
+          tr.netPnl = prev.netPnl;
+          tr.calculatedPnl = false;
+        } else if (tr.calculatedPnl && tr.side !== prev.positionSide) {
+          tr.netPnl = -tr.netPnl;
+        }
+        tr.side = prev.positionSide;
+      }
       map.set(key, {
         ...prev,
         ...tr,
@@ -455,7 +482,8 @@ export function mergeTrades(existingTrades = [], incomingTrades = []) {
       // The original signature is already a note ID on a corrected row. Ignore a replay
       // of its weaker observation, but give a confirmed opposite fill its own note ID.
       const owner = byId.get(tr.id);
-      if (owner.positionSide && !tr.positionSide && sameFill(owner, tr)) continue;
+      if (sameFill(owner, tr) && (owner.side === tr.side ||
+          (owner.positionSide && !tr.positionSide && (tr.orderDirection || owner.orderDirection === tr.side)))) continue;
       map.set(key, { ...tr, id: key, sourceId: tr.id });
     } else {
       map.set(key, tr);

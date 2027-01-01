@@ -744,6 +744,78 @@ test('a later position side corrects an inferred signature without collapsing co
   assert.equal(mergeTrades(short, long).length, 2);
 });
 
+test('directional signatures survive a separate opposite position with identical fill details', () => {
+  const fill = {
+    symbol: 'SOL', entryPrice: 100, exitPrice: 102, size: 3,
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  for (const side of [{ side: 'LONG' }, { direction: 'LONG' }, { side: 'BUY' }]) {
+    const original = mergeTrades([], normalizeVestPayload([{ ...fill, ...side, note: 'long only' }]));
+    const fresh = normalizeVestPayload([{ ...fill, positionSide: 'SHORT' }]);
+    const both = mergeTrades(sanitizeCachedTrades(original), fresh);
+    assert.equal(both.length, 2);
+    assert.equal(both.find(tr => tr.side === 'LONG').note, 'long only');
+    assert.equal(both.find(tr => tr.side === 'SHORT').note, '');
+    assert.deepEqual(mergeTrades(both, fresh), both);
+    const legacy = { ...original[0], id: 'SOL-' + fill.exitTime };
+    assert.equal(mergeTrades([legacy], fresh).length, 2);
+  }
+});
+
+test('refresh preserves confirmed side and distinguishes explicit PnL from calculated PnL', () => {
+  const fill = {
+    id: 'trade-1', symbol: 'ETH', entryPrice: 100, exitPrice: 105, size: 2,
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000, side: 'SELL',
+  };
+  const confirmed = normalizeVestPayload([{ ...fill, positionSide: 'LONG' }]);
+  const weak = normalizeVestPayload([{ ...fill, exitPrice: 110 }]);
+  const updated = mergeTrades(confirmed, weak);
+  assert.equal(updated[0].side, 'LONG');
+  assert.equal(updated[0].positionSide, 'LONG');
+  assert.equal(updated[0].netPnl, 20);
+  const explicit = mergeTrades(updated, normalizeVestPayload([{ ...fill, netPnl: 8.5 }]));
+  assert.equal(explicit[0].side, 'LONG');
+  assert.equal(explicit[0].netPnl, 8.5);
+  assert.equal(mergeTrades(explicit, [fill])[0].netPnl, 8.5);
+  assert.equal(mergeTrades(explicit, [{ ...fill, netPnl: 0 }])[0].netPnl, 0);
+});
+
+test('an upgraded legacy fill follows a changed current ID without taking other closes', () => {
+  const fill = {
+    instrument: { id: 'SOL-market', symbol: 'SOL' }, entryPrice: 100, exitPrice: 102, size: 3,
+    side: 'LONG', entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  const old = { ...fill, id: 'SOL-market', note: 'saved' };
+  const first = normalizeVestPayload([{ ...fill, positionId: 'p1' }]);
+  const upgraded = mergeTrades([old], first);
+  const next = normalizeVestPayload([{ ...fill, tradeId: 't1' }]);
+  const changed = mergeTrades(upgraded, next);
+  assert.equal(changed.length, 1);
+  assert.equal(changed[0].id, old.id);
+  assert.equal(changed[0].note, 'saved');
+  assert.equal(getTradeKey(changed[0]), 'id:t1');
+  assert.deepEqual(mergeTrades(changed, next), changed);
+  assert.equal(mergeTrades(upgraded, [...next, ...first]).length, 2, 'current IDs observed together');
+  assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', side: 'SHORT' }]).length, 2);
+  assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', exitPrice: 104 }]).length, 2);
+});
+
+test('stale default size cannot duplicate an upgraded fill with unknown size in either merge order', () => {
+  const old = {
+    id: 'ETH-market', symbol: 'ETH', side: 'LONG', entryTime: 1_799_999_000_000,
+    exitTime: 1_800_000_000_000, entryPrice: 100, exitPrice: 110, size: 1, netPnl: 12, note: 'saved',
+  };
+  const { id, ...fill } = old;
+  const fresh = normalizeVestPayload([{ ...fill, instrument: { id },
+    positionId: 'p1', size: null, netPnl: 15 }]);
+  const upgraded = mergeTrades([old], fresh);
+  assert.equal(upgraded.length, 1);
+  assert.equal(upgraded[0].size, null);
+  assert.deepEqual(mergeTrades(upgraded, [old]), upgraded);
+  assert.deepEqual(mergeTrades([old], upgraded), upgraded);
+  assert.equal(mergeTrades(upgraded, [{ ...old, size: 2 }]).length, 2);
+});
+
 test('short trade replay uses exact exit times and includes events across HKT dates', () => {
   const entryTime = Date.parse('2026-12-16T23:55:00+08:00');
   for (const ms of [0, 120_001, 1_234_567]) {
