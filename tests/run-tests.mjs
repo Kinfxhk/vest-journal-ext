@@ -784,6 +784,21 @@ test('refresh preserves confirmed side and distinguishes explicit PnL from calcu
   assert.equal(mergeTrades(refreshed, [{ ...fill, netPnl: 0 }])[0].netPnl, 0);
 });
 
+test('legacy same-id fallback PnL can be recalculated after cache reloads', () => {
+  const fill = {
+    id: 't1', symbol: 'ETH', side: 'SHORT', entryPrice: 100, exitPrice: 105, size: 2,
+    entryTime: 1_799_999_000_000, exitTime: 1_800_000_000_000,
+  };
+  const legacy = sanitizeCachedTrades([{ ...fill, netPnl: -10 }]);
+  const corrected = mergeTrades(legacy, [{ ...fill, exitPrice: 110 }]);
+  assert.equal(corrected[0].netPnl, -20);
+  assert.equal(corrected[0].calculatedPnl, true);
+  assert.equal(mergeTrades(corrected, [{ ...fill, positionSide: 'LONG' }])[0].netPnl, 10);
+  const reported = normalizeVestPayload([{ ...fill, netPnl: -10 }]);
+  assert.equal(mergeTrades(reported, [{ ...fill, exitPrice: 110 }])[0].netPnl, -10);
+  assert.equal(mergeTrades([{ ...fill, netPnl: -11 }], [fill])[0].netPnl, -11);
+});
+
 test('an upgraded legacy fill follows a changed current ID without taking other closes', () => {
   const fill = {
     instrument: { id: 'SOL-market', symbol: 'SOL' }, entryPrice: 100, exitPrice: 102, size: 3,
@@ -802,6 +817,26 @@ test('an upgraded legacy fill follows a changed current ID without taking other 
   assert.deepEqual(mergeTrades(changed, [...first, ...next]), changed);
   assert.deepEqual(mergeTrades(changed, [...next, ...first]), changed);
   assert.deepEqual(mergeTrades(changed, upgraded), changed, 'stale tab');
+  const viaPosition = normalizeVestPayload([{ ...fill, positionId: 'p1', netPnl: 4.5, tags: ['verified'] }]);
+  for (const batch of [viaPosition, [...next, ...viaPosition], [...viaPosition, ...next]]) {
+    const updated = mergeTrades(changed, batch);
+    assert.equal(updated.length, 1);
+    assert.equal(getTradeKey(updated[0]), 'id:t1');
+    assert.equal(updated[0].id, old.id);
+    assert.equal(updated[0].note, 'saved');
+    assert.deepEqual(updated[0].tags, ['verified']);
+    assert.deepEqual(updated[0].supersededIds, ['p1']);
+    assert.equal(updated[0].netPnl, 4.5);
+    assert.equal(updated[0].calculatedPnl, false);
+    assert.deepEqual(mergeTrades(updated, next), updated);
+  }
+  const viaTrade = mergeTrades(mergeTrades(mergeTrades([old], next), first),
+    [{ ...fill, tradeId: 't1', positionSide: 'SHORT', exitPrice: 103 }]);
+  assert.equal(viaTrade.length, 1);
+  assert.equal(getTradeKey(viaTrade[0]), 'id:p1');
+  assert.equal(viaTrade[0].side, 'SHORT');
+  assert.equal(viaTrade[0].netPnl, -9);
+  assert.equal(mergeTrades(changed, [{ ...fill, positionId: 'p1', exitTime: fill.exitTime + 1 }]).length, 2);
   assert.equal(mergeTrades(upgraded, [...next, ...first]).length, 2, 'current IDs observed together');
   assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', side: 'SHORT' }]).length, 2);
   assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', exitPrice: 104 }]).length, 2);
@@ -811,6 +846,11 @@ test('an upgraded legacy fill follows a changed current ID without taking other 
   const corrected = mergeTrades(mergeTrades([{ ...old, side: 'SELL' }], [order]), [confirmed]);
   assert.equal(corrected.length, 1);
   assert.deepEqual(mergeTrades(corrected, [order, confirmed]), corrected);
+  const pnlOnly = mergeTrades(corrected, [{ ...order, realizedPnl: 0 }]);
+  assert.equal(pnlOnly.length, 1);
+  assert.equal(getTradeKey(pnlOnly[0]), 'id:t1');
+  assert.equal(pnlOnly[0].side, 'LONG');
+  assert.equal(pnlOnly[0].netPnl, 0);
   assert.equal(mergeTrades(corrected, [{ ...order, positionSide: 'SHORT' }, confirmed]).length, 2);
 });
 

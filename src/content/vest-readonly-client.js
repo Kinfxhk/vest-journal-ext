@@ -333,10 +333,14 @@ export function normalizeVestPayload(payload, { url = '', fromCache = false } = 
       'netPnl', 'net_pnl', 'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl',
       'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
     ]);
-    const calculatedPnl = netPnl === null || (fromCache && raw.calculatedPnl === true);
+    const fallbackPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
+    // Older caches stored the calculation but no provenance. Only infer it
+    // on an exact match, and never override a known exchange value.
+    const calculatedPnl = netPnl === null || (fromCache && (raw.calculatedPnl === true ||
+      (raw.calculatedPnl === undefined && absSize > 0 && raw.netPnl === fallbackPnl)));
     if (netPnl === null) {
       if (!absSize) continue; // Unknown PnL is not a breakeven trade.
-      netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
+      netPnl = fallbackPnl;
       if (!Number.isFinite(netPnl)) continue;
     }
 
@@ -406,10 +410,13 @@ export function sanitizeCachedTrades(rawTrades) {
   return normalizeVestPayload(rawTrades, { fromCache: true });
 }
 
+function sameClose(a, b) {
+  return a.symbol === b.symbol && a.entryTime === b.entryTime && a.exitTime === b.exitTime;
+}
+
 function sameFill(a, b) {
   // A legacy instrument ID alone can refer to many closes. Side and PnL may be corrected.
-  return a.symbol === b.symbol && a.entryTime === b.entryTime && a.exitTime === b.exitTime &&
-    a.entryPrice === b.entryPrice && a.exitPrice === b.exitPrice &&
+  return sameClose(a, b) && a.entryPrice === b.entryPrice && a.exitPrice === b.exitPrice &&
     // Older captures defaulted missing size to one. Either tab may still have that row.
     (a.size === b.size || (a.size === 1 && b.size === null) || (a.size === null && b.size === 1));
 }
@@ -465,9 +472,13 @@ export function mergeTrades(existingTrades = [], incomingTrades = []) {
     byId.set(tr.id, tr);
     for (const id of tr.supersededIds || []) superseded.set(id, tr);
   }
-  const incoming = sanitizeCachedTrades(incomingTrades).filter(tr => {
+  const incoming = sanitizeCachedTrades(incomingTrades).map(tr => {
     const current = superseded.get(tr.sourceId || tr.id);
-    return !current || map.has(getTradeKey(tr)) || !isReplay(current, tr);
+    // Either endpoint can report corrections. Route known aliases through the
+    // normal upsert without changing the current key or the original note ID.
+    if (!current || map.has(getTradeKey(tr)) || !sameClose(current, tr) ||
+        (current.positionSide && tr.positionSide && current.positionSide !== tr.positionSide)) return tr;
+    return { ...tr, sourceId: current.sourceId };
   });
   reconcileLegacyKeys(map, byId, incoming);
   for (const { legacyId, ...tr } of incoming) {
