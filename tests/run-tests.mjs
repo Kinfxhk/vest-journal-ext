@@ -1,6 +1,7 @@
 // Comprehensive unit + UI rendering + read-only compliance tests for Vest Journal Pro.
 // Usage: node tests/run-tests.mjs
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +40,8 @@ import {
   normalizeVestPayload,
   requestTradeHistoryRefresh,
   sanitizeCachedTrades,
+  saveLocalNote,
+  saveLocalCachedTrades,
 } from '../src/content/vest-readonly-client.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -431,6 +434,53 @@ test('v1.0.4 regression — consistent breakeven (pnl === 0) semantics across ma
   assert.ok(svg.includes('stroke="var(--vjp-muted, #7c879b)"'), 'breakeven replay line must use neutral muted color');
 });
 
+async function attachStorageWorker() {
+  let listener;
+  globalThis.chrome.runtime = {
+    id: 'test-extension',
+    onMessage: { addListener(fn) { listener = fn; } },
+    sendMessage: (msg) => new Promise((resolve) => {
+      assert.equal(listener(structuredClone(msg), { id: 'test-extension' }, resolve), true);
+    }),
+  };
+  await import('../src/background.js?test=' + passed);
+}
+
+test('storage worker keeps disjoint trade batches and concurrent notes, then recovers from write errors', async () => {
+  const prevChrome = globalThis.chrome;
+  const store = {};
+  let fail = false;
+  globalThis.chrome = { storage: { local: {
+    async get() { return structuredClone(store); },
+    async set(patch) {
+      if (fail) throw new Error('quota');
+      Object.assign(store, structuredClone(patch));
+    },
+  } } };
+  try {
+    await attachStorageWorker();
+    const [one, two] = DEMO_TRADES;
+    await Promise.all([
+      saveLocalCachedTrades([one]), saveLocalCachedTrades([two]),
+      saveLocalNote(one.id, { note: 'one' }), saveLocalNote(two.id, { note: 'two' }),
+    ]);
+    await saveLocalCachedTrades([{ ...one, netPnl: 123 }]);
+    const state = await loadLocalJournalState();
+    assert.equal(state.cachedTrades.length, 2);
+    assert.equal(state.cachedTrades.find((r) => r.id === one.id).netPnl, 123);
+    assert.equal(state.notesMap[one.id].note, 'one');
+    assert.equal(state.notesMap[two.id].note, 'two');
+    fail = true;
+    await assert.rejects(saveLocalNote(one.id, { note: 'failed' }), /NOTE_SAVE_FAILED/);
+    fail = false;
+    await saveLocalNote(two.id, { note: 'retry' });
+    assert.equal(store[STORAGE_KEYS.notes][one.id].note, 'one');
+    assert.equal(store[STORAGE_KEYS.notes][two.id].note, 'retry');
+  } finally {
+    globalThis.chrome = prevChrome;
+  }
+});
+
 test('v1.0.4 regression — upsert merge preserves prior history & sanitizes corrupted cache on load', async () => {
   const existing = [
     { id: 't1', symbol: 'BTC-PERP', side: 'LONG', entryTime: 1_796_700_000_000, exitTime: 1_796_701_000_000, entryPrice: 96000, exitPrice: 96500, size: 1, netPnl: 500, note: 'good setup', tags: ['A+'] },
@@ -473,6 +523,7 @@ test('v1.0.4 regression — upsert merge preserves prior history & sanitizes cor
     },
   };
   try {
+    await attachStorageWorker();
     const loaded = await loadLocalJournalState();
     assert.equal(loaded.cachedTrades.length, 1);
     assert.equal(loaded.cachedTrades[0].id, 't1');
@@ -541,6 +592,204 @@ test('v1.0.4 version consistency across manifest.json, package.json & constants.
   assert.equal(manifest.version, '1.0.4');
   assert.equal(pkg.version, '1.0.4');
   assert.equal(EXT_VERSION, '1.0.4');
+});
+
+test('live Today PnL rolls over at HKT midnight and demo dates remain explicit', () => {
+  const now = Date.now;
+  const before = Date.parse('2026-12-31T15:59:59.999Z');
+  const trades = [{ exitTime: before, netPnl: 55, side: 'LONG', symbol: 'BTC' }];
+  try {
+    Date.now = () => before;
+    assert.equal(computeJournalStats(trades).todayPnl, 55);
+    Date.now = () => before + 1;
+    const stats = computeJournalStats(trades);
+    assert.equal(stats.todayDate, '2027-01-01');
+    assert.equal(stats.todayPnl, 0);
+    assert.equal(stats.todayTrades, 0);
+    assert.equal(stats.netPnl, 55);
+    assert.equal(computeJournalStats(trades, '2026-12-31').todayPnl, 55);
+  } finally {
+    Date.now = now;
+  }
+});
+
+test('closed fills respect position side, net PnL and unknown size', () => {
+  const row = { symbol: 'ETH', entry_px: 100, exit_px: 110, closed_at: 1_800_000_000, qty: 2 };
+  const [long] = normalizeVestPayload([{ ...row, side: 'sell', positionSide: 'LONG', realizedPnl: ' ' }]);
+  assert.equal(long.side, 'LONG');
+  assert.equal(long.netPnl, 20);
+  const [short] = normalizeVestPayload([{ ...row, side: 'buy', position: { side: 'SHORT' } }]);
+  assert.equal(short.netPnl, -20);
+  const [net] = normalizeVestPayload([{ ...row, qty: null, net_pnl: 0, realizedPnl: 1 }]);
+  assert.equal(net.netPnl, 0);
+  assert.equal(net.size, null);
+  assert.equal(sanitizeCachedTrades([net])[0].size, null);
+  assert.equal(normalizeVestPayload([{ ...row, qty: null, netPnl: ' ' }]).length, 0);
+});
+
+test('distinct closes survive shared instrument IDs, simultaneous exits and cache reloads', () => {
+  const row = {
+    instrument: { id: 'ETH-market', symbol: 'ETH' },
+    entry_px: 100, exit_px: 110, opened_at: 1_799_999_000, closed_at: 1_800_000_000, qty: 2,
+  };
+  const sameMarket = normalizeVestPayload([{ ...row, positionId: 'p1' }, { ...row, positionId: 'p2' }]);
+  assert.deepEqual(sameMarket.map((tr) => tr.id), ['p1', 'p2']);
+  const longId = 'a'.repeat(64);
+  assert.equal(mergeTrades([], [{ ...row, id: longId + '1' }, { ...row, id: longId + '2' }]).length, 2);
+  const trades = normalizeVestPayload([row, row, { ...row, side: 'SHORT' }, { ...row, opened_at: 1_799_999_500 }]);
+  assert.equal(new Set(trades.map((tr) => tr.id)).size, 3);
+  const legacy = { ...trades[0], id: 'ETH-' + trades[0].exitTime, note: 'old' };
+  const saved = mergeTrades([legacy], trades);
+  assert.equal(saved.length, 3);
+  assert.equal(saved.find((tr) => tr.id === legacy.id).note, 'old');
+  assert.deepEqual(mergeTrades(saved, trades), saved);
+});
+
+test('short trade replay uses exact exit times and includes events across HKT dates', () => {
+  const entryTime = Date.parse('2026-12-16T23:55:00+08:00');
+  for (const ms of [0, 120_001, 1_234_567]) {
+    const trade = { ...DEMO_TRADES[0], entryTime, exitTime: entryTime + ms };
+    const replay = generateTradeCandles(trade);
+    assert.equal(replay.candles[replay.entryBarIndex].time, entryTime);
+    assert.equal(replay.candles[replay.exitBarIndex].time, trade.exitTime);
+    assert.doesNotMatch(renderCandlestickReplaySvg(trade), /NaN|Infinity/);
+  }
+  const overnight = { ...DEMO_TRADES[0], entryTime, exitTime: entryTime + 4 * 3600_000 };
+  assert.match(renderCandlestickReplaySvg(overnight), /FOMC 03:00/);
+});
+
+test('bridge captures nested URL-object fetches, ignores reused XHR writes and recovers after timeout', async () => {
+  const endpoint = 'https://next.vestmarkets.com/v3/positions/closed';
+  const payload = { data: { rows: [
+    { trade: { entry_px: 100, exit_px: 110, closed_at: 1_800_000_000, qty: 2 } },
+  ] } };
+  const window = new EventTarget();
+  const events = [];
+  window.addEventListener('vjp:from-page', (ev) => events.push(JSON.parse(ev.detail)));
+  let timeout;
+  let hang = true;
+  const refreshUrls = [];
+  window.fetch = async (input, init) => {
+    if (init?.signal) {
+      refreshUrls.push(input);
+      if (hang) return new Promise((_, reject) => init.signal.addEventListener('abort', reject));
+    }
+    return {
+      ok: true, url: String(input), clone() { return this; },
+      async text() { return JSON.stringify(payload); },
+    };
+  };
+  window.XMLHttpRequest = class extends EventTarget {
+    open() {}
+    send() {}
+    getResponseHeader() { return 'application/json'; }
+  };
+  const source = readFileSync(join(ROOT, 'src/content/vest-page-bridge.js'), 'utf8');
+  runInNewContext(source, {
+    window, location: { origin: 'https://next.vestmarkets.com' },
+    document: { baseURI: endpoint, currentScript: { dataset: { vjpNonce: 'test' }, removeAttribute() {} } },
+    URL, CustomEvent, AbortController,
+    setTimeout(fn) { timeout = fn; return 1; },
+    clearTimeout() { timeout = null; },
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await window.fetch(new URL(endpoint));
+  await flush();
+  assert.equal(events.length, 1);
+  assert.equal(normalizeVestPayload(events[0].data.payload)[0].netPnl, 20);
+  const xhr = new window.XMLHttpRequest();
+  Object.assign(xhr, { status: 200, responseType: 'json', response: payload });
+  xhr.open('GET', endpoint);
+  xhr.send();
+  xhr.dispatchEvent(new Event('abort'));
+  xhr.open('POST', endpoint);
+  xhr.send();
+  xhr.dispatchEvent(new Event('load'));
+  assert.equal(events.length, 1);
+  xhr.open('GET', endpoint);
+  xhr.send();
+  xhr.dispatchEvent(new Event('load'));
+  assert.equal(events.length, 2);
+  const refresh = () => window.dispatchEvent(new CustomEvent('vjp:to-page', {
+    detail: JSON.stringify({ type: 'refresh-trades', token: 'test', requestId: 'r' }),
+  }));
+  refresh();
+  timeout();
+  await flush();
+  assert.equal(events.at(-1).data.reason, 'timeout');
+  hang = false;
+  refresh();
+  await flush();
+  assert.equal(events.at(-1).data.ok, true);
+  assert.deepEqual(refreshUrls, [endpoint, endpoint]);
+  assert.equal(timeout, null);
+});
+
+test('packaged entry waits for the DOM, switches from demo to live and retains note edits across observations', async () => {
+  const observers = new Set();
+  class Observer {
+    constructor(fn) { this.fn = fn; }
+    observe(node) { assert.ok(node); observers.add(this); }
+    disconnect() { observers.delete(this); }
+  }
+  class Element {
+    dataset = {};
+    children = [];
+    handlers = {};
+    classList = { add() {}, remove() {} };
+    append(...children) { this.children.push(...children); }
+    addEventListener(type, handler) { this.handlers[type] = handler; }
+    setAttribute() {}
+    showModal() { this.open = true; }
+  }
+  const document = Object.assign(new EventTarget(), {
+    querySelector() { return null; }, createElement() { return new Element(); },
+  });
+  const window = new EventTarget();
+  const runtime = {
+    getURL: (path) => path,
+    onMessage: { addListener(handler) { runtime.receive = handler; } },
+    sendMessage: async () => ({ ok: true }),
+  };
+  const bundle = readFileSync(join(ROOT, 'src/content/main.bundle.js'), 'utf8');
+  runInNewContext(bundle, {
+    document, window, crypto, URL, HTMLDialogElement: Element, MutationObserver: Observer,
+    chrome: { runtime, storage: { local: { get: async () => ({ [STORAGE_KEYS.locale]: 'en' }) } } },
+    clearTimeout() {}, setTimeout() {}, setInterval() {},
+  });
+  document.documentElement = new Element();
+  for (const observer of observers) observer.fn();
+  assert.equal(document.documentElement.children[0].src, 'src/content/vest-page-bridge.js');
+  document.body = new Element();
+  document.dispatchEvent(new Event('DOMContentLoaded'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(observers.size, 0);
+  runtime.receive({ type: 'vjp-open-journal' });
+  const dialog = document.body.children[0].children[2];
+  assert.match(dialog.innerHTML, /Dec 2026/);
+
+  const row = { id: 'live', symbol: 'ETH', side: 'LONG', qty: 2, entryPrice: 100, exitPrice: 102,
+    entryTime: Date.parse('2027-01-02T01:00Z'), exitTime: Date.parse('2027-01-02T01:10Z') };
+  const observe = (payload) => window.dispatchEvent(new CustomEvent('vjp:from-page', {
+    detail: JSON.stringify({ type: 'vest-readonly-data', data: { url: '/v3/positions/closed', payload } }),
+  }));
+  observe([row]);
+  assert.match(dialog.innerHTML, /Jan 2027/);
+  assert.match(dialog.innerHTML, /data-note-form="live"/);
+  const button = {};
+  const form = {
+    dataset: { noteForm: 'live' }, elements: { note: { value: 'draft' }, tags: { value: 'tag' } },
+    querySelector() { return button; },
+  };
+  dialog.handlers.input({ target: { closest: (selector) => selector.includes('data-note-form') ? form : null } });
+  observe([row, { ...row, id: 'other', symbol: 'SOL' }]);
+  assert.match(dialog.innerHTML, /name="note" value="draft"/);
+  assert.match(dialog.innerHTML, /name="tags" value="tag"/);
+  runtime.sendMessage = async () => ({ ok: false });
+  await dialog.handlers.submit({ target: { closest: () => form }, preventDefault() {} });
+  assert.match(button.textContent, /Save failed/);
+  dialog.handlers.change({ target: { closest: () => ({ dataset: { filter: 'symbol' }, value: 'SOL' }) } });
+  assert.match(dialog.innerHTML, /data-note-form="other"/);
 });
 
 let passed = 0;

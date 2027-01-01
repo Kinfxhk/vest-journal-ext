@@ -63,7 +63,17 @@ export function injectReadOnlyBridge(onObservedTrades) {
   s.dataset.vjpNonce = bridgeCmdToken;
   s.async = false;
   s.addEventListener('load', () => s.remove(), { once: true });
-  (document.head || document.documentElement).append(s);
+  const root = document.head || document.documentElement;
+  if (root) {
+    root.append(s);
+  } else {
+    const observer = new MutationObserver(() => {
+      if (!document.documentElement) return;
+      observer.disconnect();
+      document.documentElement.append(s);
+    });
+    observer.observe(document, { childList: true });
+  }
 }
 
 /** Send a Layer A highlight request to the MAIN-world TradingView hook (with timeout fallback). */
@@ -145,7 +155,10 @@ export function requestTradeHistoryRefresh({ timeoutMs = 6000 } = {}) {
 
 const numOrNull = (v) => {
   if (v === null || v === undefined || v === '') return null;
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/[,\s_$]/g, ''));
+  if (typeof v !== 'number' && typeof v !== 'string') return null;
+  const cleaned = typeof v === 'string' ? v.replace(/[,\s_$]/g, '') : v;
+  if (cleaned === '') return null;
+  const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
 };
 
@@ -234,6 +247,8 @@ function pickArray(payload) {
 const IGNORED_VEST_ENDPOINT_RE =
   /\/(?:positions\/(?:open(?:ed)?|active|live|current)|(?:open(?:ed)?|active|live)-positions|orders\/(?:open(?:ed)?|active|pending|working)|(?:open(?:ed)?|active|pending|working)-orders|orderbook|depth|candles|klines|tickers|balances?)(?:[/?#]|$)/i;
 
+const TRADE_ID_KEYS = ['tradeId', 'trade_id', 'positionId', 'position_id', 'orderId', 'order_id', 'fillId', 'fill_id', 'uuid'];
+
 const NON_CLOSED_STATUS_RE =
   /^(OPEN|OPENED|ACTIVE|LIVE|PENDING|NEW|WORKING|UNFILLED|PARTIAL(?:LY)?_?FILLED|CANCEL(?:LED|ED)|REJECTED|EXPIRED)$/i;
 
@@ -293,7 +308,9 @@ export function normalizeVestPayload(payload, { url = '' } = {}) {
       'size', 'qty', 'quantity', 'amount', 'volume', 'contracts', 'filledQty', 'filled_qty', 'executedQty', 'executed_qty',
     ]);
     const absSize = sizeRaw !== null ? Math.abs(sizeRaw) : 0;
-    const sideRaw = firstStr(row, ['side', 'positionSide', 'position_side', 'direction', 'orderSide', 'order_side']);
+    // A closing order's side is opposite to the position it closes.
+    const sideRaw = firstStr(row, ['positionSide', 'position_side']) ??
+      firstStr(row.position, ['side', 'direction']) ?? firstStr(row, ['side', 'direction', 'orderSide', 'order_side']);
     let side;
     if (sideRaw) {
       const s = sideRaw.toUpperCase();
@@ -307,35 +324,35 @@ export function normalizeVestPayload(payload, { url = '' } = {}) {
     }
 
     let netPnl = firstNum(row, [
-      'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl', 'netPnl', 'net_pnl',
+      'netPnl', 'net_pnl', 'realizedPnl', 'realisedPnl', 'realized_pnl', 'realised_pnl',
       'closedPnl', 'closed_pnl', 'rPnl', 'r_pnl', 'profit', 'profitLoss', 'profit_loss', 'pnl',
     ]);
     if (netPnl === null) {
-      if (absSize > 0 && entryPrice > 0 && exitPrice > 0) {
-        netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
-      } else {
-        netPnl = 0;
-      }
+      if (!absSize) continue; // Unknown PnL is not a breakeven trade.
+      netPnl = (exitPrice - entryPrice) * absSize * (side === 'SHORT' ? -1 : 1);
+      if (!Number.isFinite(netPnl)) continue;
     }
 
     const startMs = Math.min(entryTime ?? closedAt, closedAt);
-    const id =
-      firstStr(row, [
-        'id', 'tradeId', 'trade_id', 'positionId', 'position_id', 'orderId', 'order_id', 'fillId', 'fill_id', 'uuid',
-      ]) || `${readSymbol(row)}-${closedAt}`;
+    const symbol = readSymbol(row).slice(0, 24);
+    // Instrument and market metadata can have their own unrelated id.
+    const id = firstStr(raw, ['id']) ?? firstStr(raw, TRADE_ID_KEYS) ?? firstStr(row, TRADE_ID_KEYS) ??
+      firstStr(row.position, ['id']) ?? firstStr(row.trade, ['id']) ??
+      firstStr(row.fill, ['id']) ?? firstStr(row.order, ['id']) ??
+      `${symbol}-${closedAt}-${side}-${startMs}`;
     const key = `${id}|${closedAt}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
     out.push({
-      id: String(id).slice(0, 64),
-      symbol: readSymbol(row).slice(0, 24),
+      id,
+      symbol,
       side,
       entryTime: startMs,
       exitTime: closedAt,
       entryPrice,
       exitPrice,
-      size: absSize > 0 ? absSize : 1,
+      size: absSize || null,
       netPnl,
       tags: Array.isArray(row.tags) ? row.tags : [],
       note: typeof row.note === 'string' ? row.note : '',
@@ -352,7 +369,8 @@ export function getTradeKey(trade) {
   if (!trade || typeof trade !== 'object') return '';
   const id = typeof trade.id === 'string' ? trade.id.trim() : String(trade.id || '').trim();
   const synthetic = `${trade.symbol}-${trade.exitTime}`;
-  if (id && id !== synthetic) return `id:${id}`;
+  const signatureId = `${synthetic}-${trade.side}-${trade.entryTime}`;
+  if (id && id !== synthetic && id !== signatureId) return `id:${id}`;
   return `sig:${trade.symbol || 'UNKNOWN'}|${trade.side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
 }
 
@@ -375,6 +393,7 @@ export function mergeTrades(existingTrades = [], incomingTrades = []) {
       map.set(key, {
         ...prev,
         ...tr,
+        id: prev.id, // Retain legacy synthetic IDs referenced by saved notes.
         tags: tr.tags && tr.tags.length > 0 ? tr.tags : prev.tags || [],
         note: tr.note ? tr.note : prev.note || '',
       });
@@ -398,7 +417,7 @@ export async function loadLocalJournalState() {
     const cachedTrades = sanitizeCachedTrades(rawCached);
     if (rawCached.length > 0 && cachedTrades.length !== rawCached.length) {
       // Persist cleaned cache immediately so pre-v1.0.4 corrupted rows are removed on first load.
-      await saveLocalCachedTrades(cachedTrades);
+      await saveLocalCachedTrades([]); // Re-sanitize the latest storage state inside the worker.
     }
     return {
       locale: res[STORAGE_KEYS.locale] || DEFAULT_LOCALE,
@@ -414,9 +433,10 @@ export async function loadLocalJournalState() {
 
 export async function saveLocalCachedTrades(trades) {
   try {
-    await chrome.storage.local.set({ [STORAGE_KEYS.cachedTrades]: Array.isArray(trades) ? trades.slice(0, 1000) : [] });
+    const result = await chrome.runtime.sendMessage({ type: 'vjp-merge-trades', trades });
+    return result?.ok === true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
@@ -429,13 +449,8 @@ export async function saveLocalDemoDismissed(flag) {
 }
 
 export async function saveLocalNote(tradeId, entry) {
-  try {
-    const res = await chrome.storage.local.get([STORAGE_KEYS.notes]);
-    const notes = { ...(res[STORAGE_KEYS.notes] || {}), [tradeId]: entry };
-    await chrome.storage.local.set({ [STORAGE_KEYS.notes]: notes });
-  } catch {
-    // ignore
-  }
+  const result = await chrome.runtime.sendMessage({ type: 'vjp-save-note', tradeId, entry });
+  if (!result?.ok) throw new Error('NOTE_SAVE_FAILED');
 }
 
 export async function saveLocalLocale(locale) {

@@ -135,7 +135,7 @@ export function computeJournalStats(trades = [], referenceDateStr = null) {
   // genuinely infinite — never substitute a numeric cap.
   const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
-  const refDate = referenceDateStr || (list[0] ? toHktDateStr(list[0].exitTime) : toHktDateStr(Date.now()));
+  const refDate = referenceDateStr || toHktDateStr(Date.now());
   const todayRec = byDate.get(refDate) || { date: refDate, trades: 0, wins: 0, netPnl: 0 };
 
   const symbolBreakdown = [...bySymbol.values()]

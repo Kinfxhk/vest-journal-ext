@@ -25,7 +25,6 @@ import {
   let app = null;
   let stateLoaded = false;
   let liveTrades = [];
-  let hasLiveSession = false;
   const pendingBatches = [];
 
   function onObservedTrades(observedTrades) {
@@ -34,14 +33,13 @@ import {
       pendingBatches.push(observedTrades);
       return;
     }
-    const prevCount = liveTrades.length;
+    const previousIds = new Set(liveTrades.map((tr) => tr.id));
     liveTrades = mergeTrades(liveTrades, observedTrades);
-    saveLocalCachedTrades(liveTrades);
-    hasLiveSession = liveTrades.length > 0;
+    void saveLocalCachedTrades(observedTrades);
     if (app) {
       app.setTrades(liveTrades, { isDemo: false });
-      const added = Math.max(0, liveTrades.length - prevCount);
-      app.toast(String(added > 0 ? added : observedTrades.length));
+      const added = liveTrades.filter((tr) => !previousIds.has(tr.id)).length;
+      if (added) app.toast(String(added));
     }
   }
 
@@ -52,14 +50,15 @@ import {
       resolve();
       return;
     }
-    const mo = new MutationObserver(() => {
-      if (document.body) {
-        mo.disconnect();
-        resolve();
-      }
-    });
-    mo.observe(document.documentElement, { childList: true, subtree: true });
-    document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+    const ready = () => {
+      if (!document.body) return;
+      mo.disconnect();
+      document.removeEventListener('DOMContentLoaded', ready);
+      resolve();
+    };
+    const mo = new MutationObserver(ready);
+    mo.observe(document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', ready, { once: true });
   });
 
   const saved = await loadLocalJournalState();
@@ -68,37 +67,30 @@ import {
   if (pendingBatches.length > 0) {
     for (const batch of pendingBatches) {
       liveTrades = mergeTrades(liveTrades, batch);
+      void saveLocalCachedTrades(batch);
     }
     pendingBatches.length = 0;
-    saveLocalCachedTrades(liveTrades);
   }
 
-  hasLiveSession = liveTrades.length > 0;
+  const hasLiveSession = liveTrades.length > 0;
   const initialTrades = hasLiveSession ? liveTrades : saved.demoDismissed ? [] : DEMO_TRADES;
   const isDemo = !hasLiveSession && !saved.demoDismissed;
 
   async function handleRefreshTrades() {
+    const previousIds = new Set(liveTrades.map((tr) => tr.id));
     const latestSaved = await loadLocalJournalState();
-    if (latestSaved.cachedTrades.length > 0) {
-      liveTrades = mergeTrades(liveTrades, latestSaved.cachedTrades);
-    }
+    liveTrades = mergeTrades(liveTrades, latestSaved.cachedTrades);
     const res = await requestTradeHistoryRefresh();
-    if (res.ok) {
-      const prevCount = liveTrades.length;
-      if (res.trades.length > 0) {
-        liveTrades = mergeTrades(liveTrades, res.trades);
-        await saveLocalCachedTrades(liveTrades);
-        hasLiveSession = liveTrades.length > 0;
-        if (app) app.setTrades(liveTrades, { isDemo: false });
-      }
-      const added = Math.max(0, liveTrades.length - prevCount);
-      return { ok: true, added, total: liveTrades.length };
+    let persisted = true;
+    if (res.ok && res.trades.length > 0) {
+      liveTrades = mergeTrades(liveTrades, res.trades);
+      persisted = await saveLocalCachedTrades(res.trades);
     }
-    if (liveTrades.length > 0 && app) {
-      hasLiveSession = true;
-      app.setTrades(liveTrades, { isDemo: false });
-    }
-    return { ok: false, reason: res.reason || 'no_captured_endpoint', total: liveTrades.length };
+    if (liveTrades.length > 0 && app) app.setTrades(liveTrades, { isDemo: false });
+    if (!persisted) return { ok: false, reason: 'storage_error', total: liveTrades.length };
+    if (!res.ok) return { ok: false, reason: res.reason || 'no_captured_endpoint', total: liveTrades.length };
+    const added = liveTrades.filter((tr) => !previousIds.has(tr.id)).length;
+    return { ok: true, added, total: liveTrades.length };
   }
 
   app = mountVestJournalApp({
@@ -109,8 +101,8 @@ import {
     theme: saved.theme,
     isDemo,
     demoDismissed: saved.demoDismissed,
-    nowMs: hasLiveSession ? Date.now() : DEMO_REFERENCE_NOW_MS,
-    referenceDate: hasLiveSession ? null : DEMO_REFERENCE_DATE,
+    nowMs: isDemo ? DEMO_REFERENCE_NOW_MS : Date.now(),
+    referenceDate: isDemo ? DEMO_REFERENCE_DATE : null,
     openOnMount: false,
     onSaveNote: saveLocalNote,
     onLocaleChange: saveLocalLocale,
@@ -123,7 +115,7 @@ import {
 
   // Refresh Dynamic Island Red Folder countdown every 30s in live mode
   setInterval(() => {
-    if (hasLiveSession) app.tick(Date.now());
+    app.tick(Date.now());
   }, 30_000);
 
   // Allow extension popup to open the Journal modal

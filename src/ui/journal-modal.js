@@ -12,6 +12,7 @@ import {
   formatPrice,
   formatSignedUsd,
   getPnlClass,
+  toHktDateStr,
 } from '../shared/journal-math.js';
 import { computeReplayGeometry, getReplayBarCount, renderCandlestickReplaySvg, REPLAY_PAD } from '../shared/candlestick-replay.js';
 import { DEMO_REFERENCE_DATE, DEMO_REFERENCE_NOW_MS, DEMO_TRADES, generateTradeCandles } from '../shared/demo-data.js';
@@ -115,24 +116,25 @@ export function mountVestJournalApp({
     demoDismissed,
     nowMs,
     referenceDate,
-    calYear: 2026,
-    calMonth: 11, // Dec 2026
+    calYear: null,
+    calMonth: null,
     filters: { symbol: 'ALL', side: 'ALL', outcome: 'ALL', date: '', query: '' },
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
     saveToast: false,
+    noteDraft: null,
     isRefreshing: false,
     lastRefreshAt: 0,
     chartViews: new Map(), // tradeId -> { start, count, yZoom, yPan }
     toastText: '',
   };
 
-  // Initialize calendar month to latest trade if available
-  if (state.trades[0]?.exitTime) {
-    const d = new Date(state.trades[0].exitTime + 8 * 3600_000);
+  function resetCalendar() {
+    const d = new Date((state.trades[0]?.exitTime ?? state.nowMs) + 8 * 3600_000);
     state.calYear = d.getUTCFullYear();
     state.calMonth = d.getUTCMonth();
   }
+  resetCalendar();
 
   const host = document.createElement('div');
   host.className = 'vjp-root';
@@ -177,16 +179,11 @@ export function mountVestJournalApp({
   }
 
   function getSelectedTrade(filtered) {
-    return (
-      state.trades.find((tr) => tr.id === state.selectedTradeId) ||
-      filtered[0] ||
-      state.trades[0] ||
-      null
-    );
+    return filtered.find((tr) => tr.id === state.selectedTradeId) || filtered[0] || null;
   }
 
   function renderIsland() {
-    const stats = computeJournalStats(state.trades, state.referenceDate);
+    const stats = computeJournalStats(state.trades, state.referenceDate || toHktDateStr(state.nowMs));
     islandEl.innerHTML = renderDynamicIslandHtml({
       stats,
       locale: state.locale,
@@ -223,10 +220,10 @@ export function mountVestJournalApp({
         <section class="vjp-replay-pane">
           <div class="vjp-pane-head"><div class="vjp-pane-title">${escapeHtml(t(state.locale, 'replayTitle'))}</div></div>
           <div class="vjp-replay-empty">
-            <div class="vjp-empty-title">${escapeHtml(t(state.locale, 'emptyNoTrades'))}</div>
+            <div class="vjp-empty-title">${escapeHtml(t(state.locale, state.trades.length ? 'noTradesMatch' : 'emptyNoTrades'))}</div>
             <p class="vjp-empty-hint">${escapeHtml(t(state.locale, 'emptyNoTradesHint'))}</p>
             ${
-              state.demoDismissed
+              state.demoDismissed && !state.trades.length
                 ? `<button type="button" class="vjp-btn-ghost" data-restore-demo>${escapeHtml(t(state.locale, 'restoreDemo'))}</button>`
                 : ''
             }
@@ -237,8 +234,9 @@ export function mountVestJournalApp({
 
     const pnlClass = getPnlClass(selectedTrade.netPnl);
     const saved = state.notesMap[selectedTrade.id] || {};
-    const noteVal = saved.note ?? selectedTrade.note ?? '';
-    const tagsVal = (saved.tags ?? selectedTrade.tags ?? []).join(', ');
+    const draft = state.noteDraft?.id === selectedTrade.id ? state.noteDraft : null;
+    const noteVal = draft?.note ?? saved.note ?? selectedTrade.note ?? '';
+    const tagsVal = draft?.tags ?? (saved.tags ?? selectedTrade.tags ?? []).join(', ');
     const liveSynced = state.liveSyncedTradeId === selectedTrade.id;
     const view = getChartView(selectedTrade);
 
@@ -282,7 +280,7 @@ export function mountVestJournalApp({
   }
 
   function renderDialog() {
-    const stats = computeJournalStats(state.trades, state.referenceDate);
+    const stats = computeJournalStats(state.trades, state.referenceDate || toHktDateStr(state.nowMs));
     const symbols = [...new Set(state.trades.map((tr) => tr.symbol))].sort();
     const filtered = filterTrades(state.trades, state.filters, state.notesMap);
     const selectedTrade = getSelectedTrade(filtered);
@@ -624,6 +622,7 @@ export function mountVestJournalApp({
       state.chartViews.clear();
       state.referenceDate = null;
       state.nowMs = Date.now();
+      resetCalendar();
       await onClearDemo();
       renderAll();
       showToast(t(state.locale, 'demoCleared'));
@@ -637,6 +636,7 @@ export function mountVestJournalApp({
       state.selectedTradeId = DEMO_TRADES[0]?.id || null;
       state.referenceDate = DEMO_REFERENCE_DATE;
       state.nowMs = DEMO_REFERENCE_NOW_MS;
+      resetCalendar();
       state.chartViews.clear();
       await onRestoreDemo();
       renderAll();
@@ -785,6 +785,12 @@ export function mountVestJournalApp({
   });
 
   dialog.addEventListener('input', (e) => {
+    const form = e.target.closest('form[data-note-form]');
+    if (form) {
+      // A history observation or a delayed save acknowledgement can repaint the editor.
+      state.noteDraft = { id: form.dataset.noteForm, note: form.elements.note.value, tags: form.elements.tags.value };
+      return;
+    }
     const inp = e.target.closest('input[data-filter="query"]');
     if (!inp) return;
     state.filters.query = inp.value;
@@ -807,8 +813,16 @@ export function mountVestJournalApp({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    state.notesMap[tradeId] = { note, tags, updatedAt: Date.now() };
-    await onSaveNote(tradeId, state.notesMap[tradeId]);
+    const draft = state.noteDraft;
+    const entry = { note, tags, updatedAt: Date.now() };
+    try {
+      await onSaveNote(tradeId, entry);
+    } catch {
+      form.querySelector('button[type="submit"]').textContent = t(state.locale, 'saveFailed');
+      return;
+    }
+    if (draft?.id === tradeId && state.noteDraft === draft) state.noteDraft = null;
+    state.notesMap[tradeId] = entry;
     state.saveToast = true;
     renderDialog();
     setTimeout(() => {
@@ -828,11 +842,17 @@ export function mountVestJournalApp({
       renderDialog();
     },
     setTrades(nextTrades, { isDemo: nextDemo = false } = {}) {
+      const firstLiveBatch = !nextDemo && (state.isDemo || !state.trades.length);
       state.trades = [...nextTrades];
       state.isDemo = nextDemo;
       if (!nextDemo) {
         state.demoDismissed = false;
         state.referenceDate = null;
+        state.nowMs = Date.now();
+      }
+      if (firstLiveBatch) {
+        state.filters = { symbol: 'ALL', side: 'ALL', outcome: 'ALL', date: '', query: '' };
+        resetCalendar();
       }
       if (!state.trades.some((tr) => tr.id === state.selectedTradeId)) {
         state.selectedTradeId = state.trades[0]?.id || null;
@@ -848,6 +868,7 @@ export function mountVestJournalApp({
       renderAll();
     },
     tick(nextNowMs = Date.now()) {
+      if (state.isDemo) return;
       state.nowMs = nextNowMs;
       renderIsland();
     },

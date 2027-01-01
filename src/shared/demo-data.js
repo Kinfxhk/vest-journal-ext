@@ -223,13 +223,13 @@ function makeRng(seed) {
 export function generateTradeCandles(trade, { barsBefore = 14, barsInside = 18, barsAfter = 10 } = {}) {
   const rng = makeRng(hashSeed(String(trade.id || trade.symbol)));
   const entryMs = Number(trade.entryTime);
-  const exitMs = Math.max(entryMs + 60_000, Number(trade.exitTime));
+  const exitMs = Math.max(entryMs, Number(trade.exitTime));
   const entryP = Number(trade.entryPrice);
   const exitP = Number(trade.exitPrice);
 
-  const stepMs = Math.max(60_000, Math.round((exitMs - entryMs) / barsInside));
+  if (exitMs === entryMs) barsInside = 0;
+  const stepMs = barsInside ? (exitMs - entryMs) / barsInside : 60_000;
   const totalBars = barsBefore + barsInside + barsAfter;
-  const startMs = entryMs - barsBefore * stepMs;
 
   const priceSpan = Math.abs(exitP - entryP);
   const volBase = Math.max(priceSpan * 0.14, entryP * 0.0018);
@@ -238,7 +238,7 @@ export function generateTradeCandles(trade, { barsBefore = 14, barsInside = 18, 
   let prevClose = entryP - (exitP - entryP) * 0.35 + (rng() - 0.5) * volBase * 2;
 
   for (let i = 0; i < totalBars; i += 1) {
-    const time = startMs + i * stepMs;
+    const time = entryMs + Math.round((i - barsBefore) * stepMs);
     const isEntryBar = i === barsBefore;
     const isExitBar = i === barsBefore + barsInside;
 
@@ -251,7 +251,7 @@ export function generateTradeCandles(trade, { barsBefore = 14, barsInside = 18, 
       if (i === barsBefore - 1) targetClose = entryP + (rng() - 0.5) * volBase * 0.35;
     } else if (i <= barsBefore + barsInside) {
       // Interpolate from entryP to exitP with realistic pullbacks
-      const t = (i - barsBefore) / barsInside;
+      const t = barsInside ? (i - barsBefore) / barsInside : 1;
       const wave = Math.sin(t * Math.PI * 2.2) * volBase * 1.25;
       targetClose = entryP + (exitP - entryP) * t + wave * (1 - Math.abs(2 * t - 1) * 0.6) + (rng() - 0.5) * volBase * 0.8;
       if (isEntryBar) targetClose = entryP + (exitP >= entryP ? 1 : -1) * volBase * 0.25;

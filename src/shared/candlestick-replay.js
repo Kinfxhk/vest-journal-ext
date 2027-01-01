@@ -9,8 +9,8 @@
 // `view = { start, count, yZoom, yPan }` and re-render on interaction.
 
 import { generateTradeCandles } from './demo-data.js';
-import { formatHktDateTime, formatPrice, formatSignedUsd, getPnlPolarity, toHktDateStr } from './journal-math.js';
-import { getRedFoldersForDate, parseHktEpochMs } from './market-calendar.js';
+import { formatHktDateTime, formatPrice, formatSignedUsd, getPnlPolarity } from './journal-math.js';
+import { RED_FOLDER_EVENTS, parseHktEpochMs } from './market-calendar.js';
 
 /** Plot geometry, shared with the interaction controller (pixel <-> bar mapping). */
 export const REPLAY_PAD = Object.freeze({ top: 38, right: 88, bottom: 34, left: 32 });
@@ -151,15 +151,11 @@ export function renderCandlestickReplaySvg(trade, { width = 840, height = 340, l
   // Red Folder events inside the visible candle window
   const minTime = candles[start].time;
   const maxTime = candles[end - 1].time;
-  const tradeDate = toHktDateStr(trade.entryTime);
-  const rfEvents = getRedFoldersForDate(tradeDate).filter((ev) => {
-    const ms = ev.startMs ?? parseHktEpochMs(ev.date, ev.time);
-    return ms !== null && ms >= minTime && ms <= maxTime;
-  });
-
-  for (const ev of rfEvents) {
-    const ratio = (ev.startMs - minTime) / Math.max(1, maxTime - minTime);
-    const rxNum = pad.left + ratio * plotW;
+  for (const ev of RED_FOLDER_EVENTS) {
+    const ms = parseHktEpochMs(ev.date, ev.time);
+    if (ms === null || ms < minTime || ms > maxTime) continue;
+    const ratio = (ms - minTime) / Math.max(1, maxTime - minTime);
+    const rxNum = xForIdx(start + ratio * (count - 1));
     const rx = clampNum(rxNum, pad.left + 34, width - pad.right - 34).toFixed(1);
     parts.push(`<line x1="${rx}" y1="${pad.top - 6}" x2="${rx}" y2="${pad.top + plotH}" stroke="var(--vjp-neg, #ef4444)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85" />`);
     const rfLabel = `${ev.short} ${ev.time}`;
