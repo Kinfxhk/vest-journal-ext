@@ -777,7 +777,11 @@ test('refresh preserves confirmed side and distinguishes explicit PnL from calcu
   assert.equal(explicit[0].side, 'LONG');
   assert.equal(explicit[0].netPnl, 8.5);
   assert.equal(mergeTrades(explicit, [fill])[0].netPnl, 8.5);
-  assert.equal(mergeTrades(explicit, [{ ...fill, netPnl: 0 }])[0].netPnl, 0);
+  const refreshed = mergeTrades(explicit, confirmed);
+  assert.equal(refreshed[0].netPnl, 8.5);
+  assert.equal(refreshed[0].calculatedPnl, false);
+  assert.equal(mergeTrades([{ ...fill, netPnl: 8.5 }], confirmed)[0].netPnl, 8.5);
+  assert.equal(mergeTrades(refreshed, [{ ...fill, netPnl: 0 }])[0].netPnl, 0);
 });
 
 test('an upgraded legacy fill follows a changed current ID without taking other closes', () => {
@@ -795,9 +799,19 @@ test('an upgraded legacy fill follows a changed current ID without taking other 
   assert.equal(changed[0].note, 'saved');
   assert.equal(getTradeKey(changed[0]), 'id:t1');
   assert.deepEqual(mergeTrades(changed, next), changed);
+  assert.deepEqual(mergeTrades(changed, [...first, ...next]), changed);
+  assert.deepEqual(mergeTrades(changed, [...next, ...first]), changed);
+  assert.deepEqual(mergeTrades(changed, upgraded), changed, 'stale tab');
   assert.equal(mergeTrades(upgraded, [...next, ...first]).length, 2, 'current IDs observed together');
   assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', side: 'SHORT' }]).length, 2);
   assert.equal(mergeTrades(upgraded, [{ ...fill, positionId: 'p2', exitPrice: 104 }]).length, 2);
+
+  const order = { ...fill, side: 'SELL', positionId: 'p1' };
+  const confirmed = { ...order, positionSide: 'LONG', tradeId: 't1' };
+  const corrected = mergeTrades(mergeTrades([{ ...old, side: 'SELL' }], [order]), [confirmed]);
+  assert.equal(corrected.length, 1);
+  assert.deepEqual(mergeTrades(corrected, [order, confirmed]), corrected);
+  assert.equal(mergeTrades(corrected, [{ ...order, positionSide: 'SHORT' }, confirmed]).length, 2);
 });
 
 test('stale default size cannot duplicate an upgraded fill with unknown size in either merge order', () => {

@@ -2947,6 +2947,9 @@ function normalizeVestPayload(payload, { url = '', fromCache = false } = {}) {
       id,
       ...(legacyId !== id && { legacyId }),
       ...(sourceId && { sourceId }),
+      ...(sourceId && Array.isArray(raw.supersededIds) && {
+        supersededIds: raw.supersededIds.filter(id => typeof id === 'string' && id !== sourceId),
+      }),
       symbol,
       side,
       orderDirection,
@@ -2997,6 +3000,11 @@ function sameFill(a, b) {
     (a.size === b.size || (a.size === 1 && b.size === null) || (a.size === null && b.size === 1));
 }
 
+function isReplay(owner, tr) {
+  return sameFill(owner, tr) && (owner.side === tr.side ||
+    (owner.positionSide && !tr.positionSide && (tr.orderDirection || owner.orderDirection === tr.side)));
+}
+
 function reconcileLegacyKeys(map, byId, incoming) {
   // Decide matches for the whole batch so an opposite-side fill cannot steal an exact match.
   const incomingKeys = new Set(incoming.map(getTradeKey));
@@ -3037,39 +3045,50 @@ function reconcileLegacyKeys(map, byId, incoming) {
 function mergeTrades(existingTrades = [], incomingTrades = []) {
   const map = new Map();
   const byId = new Map();
+  const superseded = new Map();
   for (const { legacyId, ...tr } of sanitizeCachedTrades(existingTrades)) {
     map.set(getTradeKey(tr), tr);
     byId.set(tr.id, tr);
+    for (const id of tr.supersededIds || []) superseded.set(id, tr);
   }
-  const incoming = sanitizeCachedTrades(incomingTrades);
+  const incoming = sanitizeCachedTrades(incomingTrades).filter(tr => {
+    const current = superseded.get(tr.sourceId || tr.id);
+    return !current || map.has(getTradeKey(tr)) || !isReplay(current, tr);
+  });
   reconcileLegacyKeys(map, byId, incoming);
   for (const { legacyId, ...tr } of incoming) {
     const key = getTradeKey(tr);
     const prev = map.get(key);
     if (prev) {
+      // Remember replaced IDs across tabs. IDs first seen together can be distinct fills.
+      const sourceId = tr.sourceId || tr.id;
+      if (prev.sourceId && (prev.sourceId !== sourceId || tr.supersededIds)) {
+        const ids = new Set([...(prev.supersededIds || []), prev.sourceId, ...(tr.supersededIds || [])]);
+        ids.delete(sourceId);
+        tr.supersededIds = [...ids];
+      }
+      // Unconfirmed legacy rows could contain a calculation with the wrong sign.
+      const legacy = !prev.sourceId && !prev.positionSide && getTradeKey(prev) !== key;
+      if (!legacy && tr.calculatedPnl && !prev.calculatedPnl) {
+        tr.netPnl = prev.netPnl;
+        tr.calculatedPnl = false;
+      }
       if (prev.positionSide && !tr.positionSide) {
-        if (tr.calculatedPnl && !prev.calculatedPnl) {
-          tr.netPnl = prev.netPnl;
-          tr.calculatedPnl = false;
-        } else if (tr.calculatedPnl && tr.side !== prev.positionSide) {
-          tr.netPnl = -tr.netPnl;
-        }
+        if (tr.calculatedPnl && tr.side !== prev.positionSide) tr.netPnl = -tr.netPnl;
         tr.side = prev.positionSide;
       }
       map.set(key, {
         ...prev,
         ...tr,
         id: prev.id,
-        ...(prev.id !== tr.id && { sourceId: tr.sourceId || tr.id }),
+        ...(prev.id !== tr.id && { sourceId }),
         tags: tr.tags && tr.tags.length > 0 ? tr.tags : prev.tags || [],
         note: tr.note ? tr.note : prev.note || '',
       });
     } else if (byId.get(tr.id)?.sourceId) {
       // The original signature is already a note ID on a corrected row. Ignore a replay
       // of its weaker observation, but give a confirmed opposite fill its own note ID.
-      const owner = byId.get(tr.id);
-      if (sameFill(owner, tr) && (owner.side === tr.side ||
-          (owner.positionSide && !tr.positionSide && (tr.orderDirection || owner.orderDirection === tr.side)))) continue;
+      if (isReplay(byId.get(tr.id), tr)) continue;
       map.set(key, { ...tr, id: key, sourceId: tr.id });
     } else {
       map.set(key, tr);
