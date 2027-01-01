@@ -121,7 +121,7 @@ export function mountVestJournalApp({
     filters: { symbol: 'ALL', side: 'ALL', outcome: 'ALL', date: '', query: '' },
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
-    saveToast: false,
+    noteSaves: new Map(),
     noteDraft: null,
     isRefreshing: false,
     lastRefreshAt: 0,
@@ -234,6 +234,7 @@ export function mountVestJournalApp({
 
     const pnlClass = getPnlClass(selectedTrade.netPnl);
     const saved = state.notesMap[selectedTrade.id] || {};
+    const saveLabel = state.noteSaves.get(selectedTrade.id)?.label || 'saveNote';
     const draft = state.noteDraft?.id === selectedTrade.id ? state.noteDraft : null;
     const noteVal = draft?.note ?? saved.note ?? selectedTrade.note ?? '';
     const tagsVal = draft?.tags ?? (saved.tags ?? selectedTrade.tags ?? []).join(', ');
@@ -273,7 +274,7 @@ export function mountVestJournalApp({
         <form class="vjp-note-editor" data-note-form="${escapeHtml(selectedTrade.id)}">
           <input type="text" class="vjp-note-input" name="note" value="${escapeHtml(noteVal)}" placeholder="${escapeHtml(t(state.locale, 'notePlaceholder'))}" aria-label="${escapeHtml(t(state.locale, 'colNotes'))}" />
           <input type="text" class="vjp-tag-input" name="tags" value="${escapeHtml(tagsVal)}" placeholder="${escapeHtml(t(state.locale, 'tagPlaceholder'))}" aria-label="Tags" />
-          <button type="submit" class="vjp-btn-primary">${escapeHtml(state.saveToast ? t(state.locale, 'saved') : t(state.locale, 'saveNote'))}</button>
+          <button type="submit" class="vjp-btn-primary">${escapeHtml(t(state.locale, saveLabel))}</button>
         </form>
       </section>
     `;
@@ -815,18 +816,25 @@ export function mountVestJournalApp({
       .filter(Boolean);
     const draft = state.noteDraft;
     const entry = { note, tags, updatedAt: Date.now() };
+    // The form can be replaced while the worker is writing. Track the latest save per trade.
+    const save = { label: 'saveNote' };
+    state.noteSaves.set(tradeId, save);
     try {
       await onSaveNote(tradeId, entry);
     } catch {
-      form.querySelector('button[type="submit"]').textContent = t(state.locale, 'saveFailed');
+      if (state.noteSaves.get(tradeId) !== save) return;
+      save.label = 'saveFailed';
+      renderDialog();
       return;
     }
+    if (state.noteSaves.get(tradeId) !== save) return;
     if (draft?.id === tradeId && state.noteDraft === draft) state.noteDraft = null;
     state.notesMap[tradeId] = entry;
-    state.saveToast = true;
+    save.label = 'saved';
     renderDialog();
     setTimeout(() => {
-      state.saveToast = false;
+      if (state.noteSaves.get(tradeId) !== save) return;
+      state.noteSaves.delete(tradeId);
       if (dialog.open) renderDialog();
     }, 1500);
   });

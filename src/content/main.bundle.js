@@ -1815,7 +1815,7 @@ function mountVestJournalApp({
     filters: { symbol: 'ALL', side: 'ALL', outcome: 'ALL', date: '', query: '' },
     selectedTradeId: trades[0]?.id || null,
     liveSyncedTradeId: null,
-    saveToast: false,
+    noteSaves: new Map(),
     noteDraft: null,
     isRefreshing: false,
     lastRefreshAt: 0,
@@ -1928,6 +1928,7 @@ function mountVestJournalApp({
 
     const pnlClass = getPnlClass(selectedTrade.netPnl);
     const saved = state.notesMap[selectedTrade.id] || {};
+    const saveLabel = state.noteSaves.get(selectedTrade.id)?.label || 'saveNote';
     const draft = state.noteDraft?.id === selectedTrade.id ? state.noteDraft : null;
     const noteVal = draft?.note ?? saved.note ?? selectedTrade.note ?? '';
     const tagsVal = draft?.tags ?? (saved.tags ?? selectedTrade.tags ?? []).join(', ');
@@ -1967,7 +1968,7 @@ function mountVestJournalApp({
         <form class="vjp-note-editor" data-note-form="${escapeHtml(selectedTrade.id)}">
           <input type="text" class="vjp-note-input" name="note" value="${escapeHtml(noteVal)}" placeholder="${escapeHtml(t(state.locale, 'notePlaceholder'))}" aria-label="${escapeHtml(t(state.locale, 'colNotes'))}" />
           <input type="text" class="vjp-tag-input" name="tags" value="${escapeHtml(tagsVal)}" placeholder="${escapeHtml(t(state.locale, 'tagPlaceholder'))}" aria-label="Tags" />
-          <button type="submit" class="vjp-btn-primary">${escapeHtml(state.saveToast ? t(state.locale, 'saved') : t(state.locale, 'saveNote'))}</button>
+          <button type="submit" class="vjp-btn-primary">${escapeHtml(t(state.locale, saveLabel))}</button>
         </form>
       </section>
     `;
@@ -2509,18 +2510,25 @@ function mountVestJournalApp({
       .filter(Boolean);
     const draft = state.noteDraft;
     const entry = { note, tags, updatedAt: Date.now() };
+    // The form can be replaced while the worker is writing. Track the latest save per trade.
+    const save = { label: 'saveNote' };
+    state.noteSaves.set(tradeId, save);
     try {
       await onSaveNote(tradeId, entry);
     } catch {
-      form.querySelector('button[type="submit"]').textContent = t(state.locale, 'saveFailed');
+      if (state.noteSaves.get(tradeId) !== save) return;
+      save.label = 'saveFailed';
+      renderDialog();
       return;
     }
+    if (state.noteSaves.get(tradeId) !== save) return;
     if (draft?.id === tradeId && state.noteDraft === draft) state.noteDraft = null;
     state.notesMap[tradeId] = entry;
-    state.saveToast = true;
+    save.label = 'saved';
     renderDialog();
     setTimeout(() => {
-      state.saveToast = false;
+      if (state.noteSaves.get(tradeId) !== save) return;
+      state.noteSaves.delete(tradeId);
       if (dialog.open) renderDialog();
     }, 1500);
   });
@@ -2842,7 +2850,7 @@ function isIgnoredVestUrl(rawUrl) {
 }
 
 /** Normalize Vest closed positions / fills / history payload into Vest Journal Pro trade records. */
-function normalizeVestPayload(payload, { url = '' } = {}) {
+function normalizeVestPayload(payload, { url = '', fromCache = false } = {}) {
   if (url && isIgnoredVestUrl(url)) return [];
   const arr = pickArray(payload).slice(0, 1000);
   const out = [];
@@ -2887,8 +2895,8 @@ function normalizeVestPayload(payload, { url = '' } = {}) {
     ]);
     const absSize = sizeRaw !== null ? Math.abs(sizeRaw) : 0;
     // A closing order's side is opposite to the position it closes.
-    const sideRaw = firstStr(row, ['positionSide', 'position_side']) ??
-      firstStr(row.position, ['side', 'direction']) ?? firstStr(row, ['side', 'direction', 'orderSide', 'order_side']);
+    const positionSide = firstStr(row, ['positionSide', 'position_side']) ?? firstStr(row.position, ['side', 'direction']);
+    const sideRaw = positionSide ?? firstStr(row, ['side', 'direction', 'orderSide', 'order_side']);
     let side;
     if (sideRaw) {
       const s = sideRaw.toUpperCase();
@@ -2912,20 +2920,29 @@ function normalizeVestPayload(payload, { url = '' } = {}) {
     }
 
     const startMs = Math.min(entryTime ?? closedAt, closedAt);
-    const symbol = readSymbol(row).slice(0, 24);
+    const fullSymbol = readSymbol(row);
+    const symbol = fullSymbol.slice(0, 24);
     // Instrument and market metadata can have their own unrelated id.
     const id = firstStr(raw, ['id']) ?? firstStr(raw, TRADE_ID_KEYS) ?? firstStr(row, TRADE_ID_KEYS) ??
       firstStr(row.position, ['id']) ?? firstStr(row.trade, ['id']) ??
       firstStr(row.fill, ['id']) ?? firstStr(row.order, ['id']) ??
       `${symbol}-${closedAt}-${side}-${startMs}`;
+    // Reproduce the old flattened ID while the original nested fields are available.
+    // The worker receives normalized rows, so retain the hint through that second pass.
+    const legacyId = (fromCache && firstStr(raw, ['legacyId'])) ||
+      (firstStr(row, ['id', ...TRADE_ID_KEYS]) ?? `${fullSymbol}-${closedAt}`).slice(0, 64);
+    const sourceId = fromCache && firstStr(raw, ['sourceId']);
     const key = `${id}|${closedAt}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
     out.push({
       id,
+      ...(legacyId !== id && { legacyId }),
+      ...(sourceId && { sourceId }),
       symbol,
       side,
+      ...(positionSide && { positionSide: side }),
       entryTime: startMs,
       exitTime: closedAt,
       entryPrice,
@@ -2942,39 +2959,90 @@ function normalizeVestPayload(payload, { url = '' } = {}) {
   return out;
 }
 
+function signatureKey(trade, side) {
+  return `sig:${trade.symbol || 'UNKNOWN'}|${side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
+}
+
 /** Stable deduplication key for a normalized trade record. */
 function getTradeKey(trade) {
   if (!trade || typeof trade !== 'object') return '';
-  const id = typeof trade.id === 'string' ? trade.id.trim() : String(trade.id || '').trim();
+  // An upgraded row keeps its original id for note and selection lookups.
+  const id = String(trade.sourceId || trade.id || '').trim();
   const synthetic = `${trade.symbol}-${trade.exitTime}`;
   const signatureId = `${synthetic}-${trade.side}-${trade.entryTime}`;
   if (id && id !== synthetic && id !== signatureId) return `id:${id}`;
-  return `sig:${trade.symbol || 'UNKNOWN'}|${trade.side || 'LONG'}|${trade.entryTime || 0}|${trade.exitTime || 0}`;
+  return signatureKey(trade, trade.side);
 }
 
 /** Sanitize cached trade records (drops any pre-v1.0.4 corrupted rows with zero/negative prices or open status). */
 function sanitizeCachedTrades(rawTrades) {
   if (!Array.isArray(rawTrades) || rawTrades.length === 0) return [];
-  return normalizeVestPayload(rawTrades);
+  return normalizeVestPayload(rawTrades, { fromCache: true });
+}
+
+function sameFill(a, b) {
+  // A legacy instrument ID alone can refer to many closes. Side and PnL may be corrected.
+  return a.symbol === b.symbol && a.entryTime === b.entryTime && a.exitTime === b.exitTime &&
+    a.entryPrice === b.entryPrice && a.exitPrice === b.exitPrice &&
+    (a.size === b.size || (a.size === 1 && b.size === null)); // Older captures defaulted missing size to one.
+}
+
+function reconcileLegacyKeys(map, byId, incoming) {
+  // Decide matches for the whole batch so an opposite-side fill cannot steal an exact match.
+  const incomingKeys = new Set(incoming.map(getTradeKey));
+  const upgrades = new Map();
+  for (const tr of incoming) {
+    const key = getTradeKey(tr);
+    // A refresh can also bring back a row already upgraded by another tab.
+    let candidate = byId.get(tr.sourceId ? tr.id : tr.legacyId);
+    if (candidate?.sourceId) candidate = null;
+    if (!candidate && !map.has(key) && tr.positionSide && key.startsWith('sig:')) {
+      // A first observation may only have supplied the closing order side.
+      const opposite = map.get(signatureKey(tr, tr.side === 'LONG' ? 'SHORT' : 'LONG'));
+      if (!opposite?.positionSide) candidate = opposite;
+    }
+    if (!candidate || !sameFill(candidate, tr)) continue;
+    const oldKey = getTradeKey(candidate);
+    if (incomingKeys.has(oldKey)) continue;
+    const match = upgrades.get(oldKey);
+    if (!match || (match.side !== candidate.side && tr.side === candidate.side)) {
+      upgrades.set(oldKey, tr);
+    }
+  }
+  for (const [oldKey, tr] of upgrades) {
+    map.set(getTradeKey(tr), map.get(oldKey));
+    map.delete(oldKey);
+  }
 }
 
 /** Upsert newly observed closed trades into existing cached trades by stable trade key. */
 function mergeTrades(existingTrades = [], incomingTrades = []) {
   const map = new Map();
-  for (const tr of sanitizeCachedTrades(existingTrades)) {
+  const byId = new Map();
+  for (const { legacyId, ...tr } of sanitizeCachedTrades(existingTrades)) {
     map.set(getTradeKey(tr), tr);
+    byId.set(tr.id, tr);
   }
-  for (const tr of sanitizeCachedTrades(incomingTrades)) {
+  const incoming = sanitizeCachedTrades(incomingTrades);
+  reconcileLegacyKeys(map, byId, incoming);
+  for (const { legacyId, ...tr } of incoming) {
     const key = getTradeKey(tr);
     const prev = map.get(key);
     if (prev) {
       map.set(key, {
         ...prev,
         ...tr,
-        id: prev.id, // Retain legacy synthetic IDs referenced by saved notes.
+        id: prev.id,
+        ...(prev.id !== tr.id && { sourceId: tr.sourceId || tr.id }),
         tags: tr.tags && tr.tags.length > 0 ? tr.tags : prev.tags || [],
         note: tr.note ? tr.note : prev.note || '',
       });
+    } else if (byId.get(tr.id)?.sourceId) {
+      // The original signature is already a note ID on a corrected row. Ignore a replay
+      // of its weaker observation, but give a confirmed opposite fill its own note ID.
+      const owner = byId.get(tr.id);
+      if (owner.positionSide && !tr.positionSide && sameFill(owner, tr)) continue;
+      map.set(key, { ...tr, id: key, sourceId: tr.id });
     } else {
       map.set(key, tr);
     }
